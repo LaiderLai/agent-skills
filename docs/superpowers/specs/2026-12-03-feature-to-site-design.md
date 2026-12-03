@@ -4,7 +4,7 @@
 
 `matrix-to-site` turns a hand-kept CSV into a browsable, editable matrix site. Some teams
 no longer keep that CSV: the list of features already exists as a maintained catalog,
-`features.yaml` (the "blueprints" feature taxonomy: sections → categories →
+`features.yaml` (a feature taxonomy: sections → categories →
 sub-categories → features, with optional Checkbox manifest ids). What a project needs on
 top of the catalog is its own decisions and progress: which features are in scope, and
 per platform how far each in-scope feature is at EA / FC / GA, with notes.
@@ -56,7 +56,14 @@ changes, versions, HTML/CSV export, GitHub Pages).
 - Generated YAML is canonical (`build.mjs format` is a no-op after import) and lint-clean.
 - Never push to `main`, `master` or the default branch; never change GitHub settings —
   same rules and `github_status.py` flow as matrix-to-site.
-- SKILL.md and docs in English.
+- **Everything in the skill is in English** (SKILL.md, references, README, UI text,
+  script messages, comments, tests).
+- **No sensitive terms anywhere in the skill or its fixtures**: no company, customer,
+  partner or product names, platform codenames, real manifest namespaces, internal repo
+  names, Jira sites or project keys. Fixtures and examples use neutral placeholders
+  (`Board A`, `com.example::has_x`, `PROJ`, `example.atlassian.net`). A test greps the
+  skill directory for a deny-list of such terms (the list itself kept outside the repo
+  or limited to generic patterns).
 
 ## Approaches
 
@@ -75,7 +82,7 @@ The user picked A.
 
 ## The input: `features.yaml`
 
-Schema: `blueprints/schemata/feature_taxonomy.yaml`. Shape observed in the current file
+Schema: `schemata/feature_taxonomy.yaml` in the catalog repo. Shape observed in the current file
 (3 sections, 27 categories, 6 sub-categories, 339 features):
 
 ```yaml
@@ -159,7 +166,7 @@ jira_projects: [FALCON]
 repository: {name: owner/repo, branch: feature-table-falcon, path: feature-table/data, tag_prefix: feature-table/}
 source:                                   # where the catalog came from (informational)
   path: data/features.yaml
-  repo: https://github.com/example/blueprints   # when available
+  repo: https://github.com/example/catalog   # when available
   commit: 535551a…                              # or sha256: … when not in git
   imported: 2026-12-03
 platforms:
