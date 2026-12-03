@@ -88,6 +88,106 @@ class ScaffoldTest(unittest.TestCase):
         )  # already installed
 
 
+META = {
+    "title": "Demo Feature table",
+    "platforms": [{"id": "board-a", "name": "Board A"}],
+    "sections": [{"id": "A", "name": "Hardware"}],
+    "repository": {"name": "example-org/example-repo", "branch": "main",
+                   "path": "feature-table/data", "tag_prefix": "feature-table/"},
+}
+SYSTEM = {
+    "id": "A.1", "name": "System",
+    "features": [{"id": "sys-one", "name": "System one", "status": {"board-a-ga": "done"}}],
+}
+INPUT = {
+    "id": "A.10", "name": "Input device",
+    "features": [{"id": "inp-one", "name": "Input one"}],
+    "children": [{"id": "A.10.1", "name": "Touchpad",
+                  "features": [{"id": "tp-one", "name": "Touchpad one"}]}],
+}
+
+
+class BuildTest(unittest.TestCase):
+    def setUp(self):
+        import yaml
+        self.yaml = yaml
+        self.tmp = tempfile.mkdtemp()
+        self.repo = os.path.join(self.tmp, "repo")
+        os.makedirs(self.repo)
+        git(self.repo, "init", "-q", "-b", "main")
+        git(self.repo, "commit", "-q", "--allow-empty", "-m", "init")
+        r = run(os.path.join(SCRIPTS, "scaffold.py"), self.repo,
+                "--deploy-branch", "feature-table-demo")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.data = os.path.join(self.repo, "feature-table", "data")
+        os.makedirs(self.data, exist_ok=True)
+        self.write("_meta.yaml", META)
+        self.write("A.01-system.yaml", SYSTEM)
+        self.write("A.10-input-device.yaml", INPUT)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def write(self, name, doc):
+        with open(os.path.join(self.data, name), "w") as f:
+            self.yaml.safe_dump(doc, f, sort_keys=False)
+
+    def build(self, *args):
+        return subprocess.run(
+            ["node", "feature-table/tools/build.mjs", *args],
+            cwd=self.repo, capture_output=True, text=True)
+
+    def format_all(self):
+        self.assertEqual(self.build("format").returncode, 0)
+
+    def test_check_passes(self):
+        self.format_all()
+        r = self.build("check")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("OK: 2 categories, 1 sub-categories, 3 features", r.stdout)
+
+    def test_duplicate_feature_id_names_both_files(self):
+        dup = dict(INPUT, features=[{"id": "sys-one", "name": "Dup"}])
+        self.write("A.10-input-device.yaml", dup)
+        r = self.build("check")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("A.01-system.yaml", r.stderr)
+        self.assertIn("A.10-input-device.yaml", r.stderr)
+
+    def test_columns_meta_rejected(self):
+        self.write("_meta.yaml", dict(META, columns=[]))
+        r = self.build("check")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn('"columns" is derived', r.stderr)
+
+    def test_format_fixes_unformatted(self):
+        r = self.build("check")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("not canonically formatted", r.stderr)
+        self.assertIn("Run: node feature-table/tools/build.mjs format", r.stderr)
+        self.format_all()
+        self.assertEqual(self.build("check").returncode, 0)
+
+    def test_build_writes_data_and_versions(self):
+        self.format_all()
+        out = os.path.join(self.tmp, "site")
+        r = self.build("build", out)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(os.path.join(out, "data.json")) as f:
+            data = json.load(f)
+        self.assertEqual(len(data["files"]), 2)
+        self.assertNotIn("components", data)
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "data")
+        git(self.repo, "tag", "-a", "feature-table/v1", "-m", "first")
+        r = self.build("build", out)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(os.path.join(out, "versions", "v1.json")) as f:
+            v = json.load(f)
+        self.assertEqual(len(v["files"]), 2)
+        self.assertEqual(v["meta"]["title"], META["title"])
+
+
 FAKE_GH = r'''#!/usr/bin/env python3
 """Stand-in for `gh`: answers `gh api <path>` from responses.json (a list per path, consumed in order)."""
 import json, os, sys
