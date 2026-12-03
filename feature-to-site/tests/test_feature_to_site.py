@@ -338,3 +338,66 @@ class GithubStatusTest(unittest.TestCase):
             responses, "--wait-for", self.SHA, "--interval", "0", "--timeout", "0"
         )
         self.assertIn("no finished workflow run for abc1234", out.stdout)
+
+
+class ProjectTest(unittest.TestCase):
+    SITE = "https://example.atlassian.net"
+
+    def make(self, *args):
+        return run(os.path.join(SCRIPTS, "make_project.py"), *args)
+
+    def base(self, *extra):
+        return self.make(
+            "--name", "falcon", "--platform", "Board A",
+            "--repo", "example-org/example-repo", "--branch", "feature-table-falcon",
+            *extra,
+        )
+
+    def test_parse_jira_url(self):
+        sys.path.insert(0, SCRIPTS)
+        import make_project
+        want = (self.SITE + "/browse/", ["PROJ"])
+        for path in (
+            "/browse/PROJ", "/browse/PROJ-12", "/browse/PROJ/",
+            "/jira/software/projects/PROJ/boards/1",
+            "/jira/software/c/projects/PROJ/issues?selectedIssue=PROJ-1",
+        ):
+            self.assertEqual(make_project.parse_jira_url(self.SITE + path), want, path)
+        self.assertEqual(make_project.parse_jira_url(self.SITE), (self.SITE + "/browse/", []))
+
+    def test_no_key_fails_then_key_fixes(self):
+        r = self.base("--jira-url", self.SITE)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("no Jira project key in " + self.SITE + "; pass --jira-key", r.stderr)
+        r = self.base("--jira-url", self.SITE, "--jira-key", "proj")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        import yaml
+        d = yaml.safe_load(r.stdout)
+        self.assertEqual(d["jira_url"], self.SITE + "/browse/")
+        self.assertEqual(d["jira_projects"], ["PROJ"])
+        self.assertEqual(d["title"], "FALCON Feature table")
+        self.assertEqual(d["repository"], {"name": "example-org/example-repo", "branch": "feature-table-falcon"})
+        self.assertEqual(d["platforms"], [{"id": "board-a", "name": "Board A"}])
+
+    def test_no_jira(self):
+        import yaml
+        d = yaml.safe_load(self.base().stdout)
+        self.assertNotIn("jira_url", d)
+        self.assertNotIn("jira_projects", d)
+
+    def test_key_without_url(self):
+        self.assertEqual(self.base("--jira-key", "PROJ").returncode, 2)
+
+    def test_slug_clash_and_empty(self):
+        r = self.make("--name", "x", "--platform", "Board A", "--platform", "board-a",
+                      "--repo", "o/r", "--branch", "b")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn('platforms "Board A" and "board-a" both become "board-a"', r.stderr)
+        r = self.make("--name", "x", "--platform", "\u89f8\u63a7\u677f", "--repo", "o/r", "--branch", "b")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("\u89f8\u63a7\u677f", r.stderr)
+
+    def test_protected_branch(self):
+        for b in ("main", "master"):
+            r = self.make("--name", "x", "--platform", "A", "--repo", "o/r", "--branch", b)
+            self.assertEqual(r.returncode, 2)
