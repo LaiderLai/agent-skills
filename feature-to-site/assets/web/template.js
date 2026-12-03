@@ -24,7 +24,7 @@ const UNSET = { label: "—", title: "Not set", cls: "unset" };
 
 export function columnsOf(meta) {
   return (meta?.platforms ?? []).flatMap((p) =>
-    PHASES.map((ph) => ({ id: `${p.id}-${ph.id}`, platform: p.id, phase: ph.id, name: `${p.name ?? p.id} ${ph.name}` })),
+    PHASES.map((ph) => ({ id: `${p.id}-${ph.id}`, platform: p.id, phase: ph.id, name: ph.name })),
   );
 }
 

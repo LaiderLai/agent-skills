@@ -15,6 +15,9 @@ test("columnsOf orders platforms then phases", () => {
   assert.equal(cols[14].id, "p4-ga");
   assert.equal(cols[3].platform, "p1");
   assert.equal(cols[3].phase, "ea");
+  assert.equal(cols[0].name, "EA");
+  assert.equal(cols[3].name, "EA");
+  assert.equal(cols[4].name, "FC");
 });
 
 test("noteKeysOf ends with qa", () => {
