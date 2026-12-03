@@ -1,0 +1,12 @@
+id: A.1
+catalog_id: system
+name: System
+features:
+  - id: boot-to-shell
+    name: Boot to shell
+  - id: system-reboot
+    name: System reboot
+  - id: hardware-watchdog
+    name: Hardware watchdog
+    description: "Watchdog timer: resets the board on hang"
+    checkbox: com.example::has_watchdog

@@ -1,0 +1,36 @@
+title: DEMO Feature table
+jira_url: https://example.atlassian.net/browse/
+jira_projects:
+  - PROJ
+repository:
+  name: example-org/example-repo
+  branch: feature-table-demo
+  path: feature-table/data
+  tag_prefix: feature-table/
+source:
+  path: <path>
+  repo: <repo>
+  commit: <commit>
+  imported: <imported>
+platforms:
+  - id: board-a
+    name: Board A
+  - id: board-b
+    name: Board B
+phases:
+  - id: ea
+    name: EA
+  - id: fc
+    name: FC
+  - id: ga
+    name: GA
+sections:
+  - id: A
+    code: A
+    catalog_id: hardware
+    name: Hardware
+    description: Hardware enablement features
+  - id: B
+    code: B
+    catalog_id: software
+    name: Software

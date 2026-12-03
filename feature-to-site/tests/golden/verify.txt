@@ -1,0 +1,4 @@
+catalog: <catalog>
+sections 2, categories 6, sub-categories 3, features 10
+checkbox: 2 with manifest id, 8 not supported
+verified: 10/10 features present once with the same title and checkbox

@@ -1,0 +1,8 @@
+id: A.2
+catalog_id: hardware-display
+name: Display
+features:
+  - id: hdmi-output
+    code: A.2.0.1
+    name: HDMI output
+    checkbox: com.example::has_hdmi

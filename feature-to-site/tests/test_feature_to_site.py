@@ -401,3 +401,185 @@ class ProjectTest(unittest.TestCase):
         for b in ("main", "master"):
             r = self.make("--name", "x", "--platform", "A", "--repo", "o/r", "--branch", b)
             self.assertEqual(r.returncode, 2)
+
+
+FIXTURES = os.path.join(HERE, "fixtures")
+CATALOG = os.path.join(FIXTURES, "catalog.yaml")
+PROJECT = os.path.join(FIXTURES, "project.yaml")
+
+
+class ImportTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def convert(self, mutate=None, out=None):
+        import yaml
+
+        with open(CATALOG, encoding="utf-8") as f:
+            cat = yaml.safe_load(f)
+        if mutate:
+            mutate(cat)
+        path = os.path.join(self.tmp, "cat.yaml")
+        with open(path, "w", encoding="utf-8") as f:
+            yaml.safe_dump(cat, f, sort_keys=False)
+        return run(
+            os.path.join(SCRIPTS, "convert_features.py"),
+            "--features", path, "--project", PROJECT,
+            "--out", out or os.path.join(self.tmp, "out"),
+        )
+
+    def cats(self, cat):
+        return cat[0]["children"]
+
+    def assertFails(self, mutate, needle):
+        res = self.convert(mutate)
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn(needle, res.stderr)
+
+    def test_ok_summary(self):
+        res = self.convert()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("sections 2, categories 6, sub-categories 3, features 10", res.stdout)
+        self.assertIn("checkbox: 2 with manifest id, 8 not supported", res.stdout)
+        self.assertIn("verified: 10/10 features present once", res.stdout)
+
+    def test_check_passes_without_format(self):
+        work = os.path.join(self.tmp, "repo")
+        os.makedirs(work)
+        subprocess.run(["git", "init", "-q", work], check=True)
+        res = run(os.path.join(SCRIPTS, "scaffold.py"), work, "--deploy-branch", "feature-table-x", "--project", PROJECT)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        res = self.convert(out=os.path.join(work, "feature-table", "data"))
+        self.assertEqual(res.returncode, 0, res.stderr)
+        chk = subprocess.run(
+            ["node", os.path.join(work, "feature-table", "tools", "build.mjs"), "check"],
+            cwd=work, capture_output=True, text=True,
+        )
+        self.assertEqual(chk.returncode, 0, chk.stdout + chk.stderr)
+
+    def test_duplicate_feature_id(self):
+        def m(c):
+            self.cats(c)[0]["features"][1]["id"] = "boot-to-shell"
+        self.assertFails(m, "boot-to-shell")
+
+    def test_duplicate_group_id(self):
+        def m(c):
+            self.cats(c)[4]["code"] = "A.10.0"
+        self.assertFails(m, "A.10")
+
+    def test_nesting_too_deep(self):
+        def m(c):
+            self.cats(c)[2]["children"][0]["children"] = [{"title": "T", "id": "too-deep", "code": "A.10.2.1"}]
+        self.assertFails(m, "special-keys")
+
+    def test_missing_keys(self):
+        for key in ("title", "id", "code"):
+            def m(c, key=key):
+                del self.cats(c)[0][key]
+            res = self.convert(m)
+            self.assertEqual(res.returncode, 1)
+            self.assertIn(key, res.stderr)
+        def f(c):
+            del self.cats(c)[0]["features"][0]["title"]
+        self.assertFails(f, "boot-to-shell")
+
+    def test_same_display_code(self):
+        def m(c):
+            self.cats(c)[4]["code"] = "A.1"
+        self.assertFails(m, "A.1")
+
+    def test_bad_feature_id(self):
+        def m(c):
+            self.cats(c)[0]["features"][0]["id"] = "Bad_Id"
+        self.assertFails(m, "Bad_Id")
+
+    def test_subcategory_code_prefix(self):
+        def m(c):
+            self.cats(c)[2]["children"][0]["code"] = "A.11.2"
+        self.assertFails(m, "special-keys")
+
+    def test_category_code_prefix(self):
+        def m(c):
+            self.cats(c)[0]["code"] = "B.1.0"
+        self.assertFails(m, "system")
+
+    def test_tricky_strings_stay_canonical(self):
+        def m(c):
+            f = self.cats(c)[0]["features"][0]
+            f["title"] = "Yes: it's # tricky"
+            f["description"] = "line one\n\nline two with \"quotes\""
+            self.cats(c)[1]["features"][0]["title"] = "123"
+        work = os.path.join(self.tmp, "repo")
+        os.makedirs(work)
+        subprocess.run(["git", "init", "-q", work], check=True)
+        run(os.path.join(SCRIPTS, "scaffold.py"), work, "--deploy-branch", "feature-table-x", "--project", PROJECT)
+        self.convert(m, out=os.path.join(work, "feature-table", "data"))
+        chk = subprocess.run(
+            ["node", os.path.join(work, "feature-table", "tools", "build.mjs"), "check"],
+            cwd=work, capture_output=True, text=True,
+        )
+        self.assertEqual(chk.returncode, 0, chk.stdout + chk.stderr)
+
+
+class SourceTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        sys.path.insert(0, SCRIPTS)
+        import catalog_source
+
+        self.src = catalog_source.source_info
+
+    def test_git_commit_and_dirty(self):
+        repo = os.path.join(self.tmp, "r")
+        os.makedirs(repo)
+        git(repo, "init", "-q")
+        path = os.path.join(repo, "f.yaml")
+        with open(path, "w") as f:
+            f.write("- a\n")
+        git(repo, "add", ".")
+        git(repo, "commit", "-q", "-m", "x")
+        info = self.src(path)
+        self.assertEqual(len(info["commit"]), 40)
+        self.assertNotIn("dirty", info)
+        self.assertNotIn("sha256", info)
+        with open(path, "a") as f:
+            f.write("- b\n")
+        self.assertIs(self.src(path)["dirty"], True)
+
+    def test_outside_git(self):
+        path = os.path.join(self.tmp, "f.yaml")
+        with open(path, "w") as f:
+            f.write("- a\n")
+        info = self.src(path)
+        self.assertEqual(len(info["sha256"]), 64)
+        self.assertNotIn("commit", info)
+
+    def test_behind_upstream(self):
+        remote = os.path.join(self.tmp, "remote.git")
+        a, b = os.path.join(self.tmp, "a"), os.path.join(self.tmp, "b")
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", remote], check=True)
+        subprocess.run(["git", "clone", "-q", remote, a], check=True, capture_output=True)
+        with open(os.path.join(a, "f.yaml"), "w") as f:
+            f.write("- a\n")
+        git(a, "add", ".")
+        git(a, "commit", "-q", "-m", "one")
+        git(a, "push", "-q", "origin", "HEAD:main")
+        subprocess.run(["git", "clone", "-q", remote, b], check=True, capture_output=True)
+        with open(os.path.join(a, "f.yaml"), "a") as f:
+            f.write("- b\n")
+        git(a, "commit", "-q", "-am", "two")
+        git(a, "push", "-q", "origin", "HEAD:main")
+        self.assertNotIn("behind", self.src(os.path.join(b, "f.yaml")))
+        self.assertEqual(self.src(os.path.join(b, "f.yaml"), fetch=True)["behind"], 1)
+
+
+class GoldenTest(unittest.TestCase):
+    def test_matches_golden(self):
+        res = run(
+            os.path.join(HERE, "golden_tool.py"),
+            "--features", CATALOG, "--project", PROJECT,
+            "--golden", os.path.join(HERE, "golden"),
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)

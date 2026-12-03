@@ -1,0 +1,11 @@
+id: A.9
+catalog_id: lab-boards
+name: Lab boards
+features: []
+children:
+  - id: A.9.1
+    catalog_id: board-one
+    name: Board one
+    features:
+      - id: relay
+        name: Relay
