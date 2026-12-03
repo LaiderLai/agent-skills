@@ -2,7 +2,9 @@
 """Generate or compare golden files for a features.yaml + project.yaml.
 
     python3 golden_tool.py --features X --project Y --golden DIR [--update]
-    python3 golden_tool.py --features X --project Y --site-out DIR   # build only, print dist path
+    python3 golden_tool.py --features X --project Y --site-out DIR [--set ID.KEY=VALUE ...]
+        # build only, print dist path; --set edits a feature before format/build,
+        # e.g. boot-to-shell.status.board-a-ea=done, touchpad.scope=out-of-scope
 
 Golden layout: raw/*.yaml (importer output), formatted/*.yaml (after build.mjs format),
 data.json, verify.txt. dom/ (browser snapshots) is ignored. Volatile values
@@ -50,7 +52,35 @@ def normalise_source(data):
     return data
 
 
-def build_site(features, project, workdir, raw_copy=None):
+def apply_sets(data_dir, sets):
+    """Apply `<featureId>.<dot.path>=<value>` edits to the imported group files."""
+    import yaml
+
+    for spec in sets:
+        target, sep, value = spec.partition("=")
+        fid, _, path = target.partition(".")
+        if not sep or not fid or not path:
+            sys.exit(f"--set {spec!r}: expected <featureId>.<key>=<value>")
+        for f in sorted(Path(data_dir).glob("*.yaml")):
+            if f.name.startswith("_"):
+                continue
+            doc = yaml.safe_load(f.read_text(encoding="utf-8"))
+            groups = [doc, *(doc.get("children") or [])]
+            hit = next((x for g in groups for x in g.get("features") or [] if x.get("id") == fid), None)
+            if hit is None:
+                continue
+            keys = path.split(".")
+            node = hit
+            for k in keys[:-1]:
+                node = node.setdefault(k, {})
+            node[keys[-1]] = value
+            f.write_text(yaml.safe_dump(doc, sort_keys=False, allow_unicode=True), encoding="utf-8")
+            break
+        else:
+            sys.exit(f"--set {spec!r}: feature {fid!r} not found")
+
+
+def build_site(features, project, workdir, raw_copy=None, sets=()):
     """Scaffold a fresh repo in workdir, import, check, format and build; return dist and verify text."""
     workdir = Path(workdir)
     workdir.mkdir(parents=True, exist_ok=True)
@@ -73,6 +103,7 @@ def build_site(features, project, workdir, raw_copy=None):
     sh("node", str(build), "check", cwd=workdir)
     if raw_copy:
         shutil.copytree(data, raw_copy)
+    apply_sets(data, sets)
     sh("node", str(build), "format", cwd=workdir)
     dist = workdir / "dist"
     sh("node", str(build), "build", str(dist), cwd=workdir)
@@ -114,9 +145,10 @@ def main():
     ap.add_argument("--golden")
     ap.add_argument("--update", action="store_true")
     ap.add_argument("--site-out", help="build only; print the dist path")
+    ap.add_argument("--set", action="append", default=[], help="with --site-out: <featureId>.<key>=<value>")
     args = ap.parse_args()
     if args.site_out:
-        print(build_site(args.features, args.project, args.site_out))
+        print(build_site(args.features, args.project, args.site_out, sets=args.set))
         return 0
     if not args.golden:
         ap.error("--golden is required")

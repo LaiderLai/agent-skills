@@ -583,3 +583,19 @@ class GoldenTest(unittest.TestCase):
             "--golden", os.path.join(HERE, "golden"),
         )
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
+
+@unittest.skipUnless(shutil.which("node"), "node not installed")
+@unittest.skipUnless(shutil.which("google-chrome"), "google-chrome not installed")
+class BrowserTest(unittest.TestCase):
+    """Drives the built site in headless Chrome against a fake GitHub and compares DOM snapshots."""
+
+    def test_dom(self):
+        res = subprocess.run(
+            ["node", os.path.join(HERE, "browser", "run.mjs"), "feature"],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+        self.assertEqual(res.returncode, 0, res.stdout[-3000:] + res.stderr[-2000:])

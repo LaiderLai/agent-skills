@@ -244,7 +244,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .chip.active { background: var(--text); color: var(--surface); border-color: var(--text); }
 .chip .n { opacity: 0.65; margin-left: 4px; font-variant-numeric: tabular-nums; }
 .filter-input { border: 1px solid var(--border); background: var(--surface); border-radius: 8px; padding: 5px 10px; min-width: 220px; }
-.table-wrap { overflow: clip; }
+.table-wrap { overflow-x: auto; }
 table.matrix { width: 100%; border-collapse: separate; border-spacing: 0; }
 .matrix th, .matrix td { padding: 9px 10px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: middle; }
 .matrix thead { position: sticky; top: 56px; z-index: 2; }
@@ -257,9 +257,7 @@ table.matrix { width: 100%; border-collapse: separate; border-spacing: 0; }
 .matrix tbody tr { cursor: pointer; }
 .matrix tbody tr:hover td { background: var(--surface-2); }
 .matrix tbody tr.selected td { background: var(--accent-soft); }
-.matrix td.fid { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; width: 64px; }
 .matrix .fname { font-weight: 500; }
-.matrix .flabel { color: var(--muted); font-size: 12.5px; }
 .matrix td.extra { white-space: nowrap; width: 1%; }
 .matrix tr.comp-heading td { background: var(--surface-2); font-weight: 600; cursor: default; padding-top: 14px; }
 .matrix tr.comp-heading a { text-decoration: none; }
@@ -433,32 +431,17 @@ body.exported .app-only { display: none !important; }
 .stat.tone-info .stat-num { color: var(--tone-info); }
 .stat.tone-warn .stat-num { color: var(--tone-warn); }
 
-/* ---------- requirement matrix ---------- */
+/* ---------- feature table ---------- */
 .chips-label { color: var(--muted); font-size: 12px; align-self: center; margin-left: 8px; }
 .toolbar #chips-host { display: inline-flex; flex-wrap: wrap; gap: 6px; }
-td.risk-critical { color: var(--no); font-weight: 600; }
-.test-plan { margin-bottom: 12px; }
-.test-plan .tp-row + .tp-row { margin-top: 8px; }
 .note-card header .note-pill { margin-left: 10px; font-weight: 400; }
-
-.matrix tbody tr.excluded td { opacity: 0.55; background: var(--unset-soft, transparent); }
-.matrix tbody tr.excluded .ex-note { font-style: italic; color: var(--muted); }
-.drawer-block { margin-bottom: 20px; }
-.block-title { font-size: 13px; font-weight: 600; margin: 0 0 8px; padding-bottom: 4px; border-bottom: 1px solid var(--border, currentColor); }
-.exec-phases { display: flex; gap: 14px; flex-wrap: wrap; margin-bottom: 8px; }
-.exec-phase { text-align: center; }
-
-/* Requirement overview warning levels. */
-.stat.level-red { --lv: #c7222a; --lv-soft: #fdecee; }
-.stat.level-orange { --lv: #c2570c; --lv-soft: #fff0e2; }
-.stat.level-yellow { --lv: #8a6d00; --lv-soft: #fff8d6; }
-.stat.level-green { --lv: #1d7a3e; --lv-soft: #e7f6ec; }
-.stat.level-red, .stat.level-orange, .stat.level-yellow, .stat.level-green { background: var(--lv-soft); border-color: var(--lv); box-shadow: inset 5px 0 0 var(--lv), var(--shadow); }
-.stat.level-red .stat-num, .stat.level-orange .stat-num, .stat.level-yellow .stat-num, .stat.level-green .stat-num,
-.stat.level-red .stat-label, .stat.level-orange .stat-label, .stat.level-yellow .stat-label, .stat.level-green .stat-label { color: var(--lv); }
-@media (prefers-color-scheme: dark) {
-  .stat.level-red { --lv: #ff7b82; --lv-soft: #3a1b1e; }
-  .stat.level-orange { --lv: #ffa55c; --lv-soft: #3a2615; }
-  .stat.level-yellow { --lv: #f0d24a; --lv-soft: #36300f; }
-  .stat.level-green { --lv: #5fd08a; --lv-soft: #14301f; }
-}
+.nav-group { display: flex; flex-direction: column; }
+.nav-item.nav-sub { padding-left: 26px; font-size: 13px; }
+.nav-item.nav-sub .nav-id { width: 44px; }
+.comp-row.sub { padding-left: 34px; }
+.matrix .fid { color: var(--muted); font-size: 11.5px; font-family: var(--mono); }
+.matrix td.scope { white-space: nowrap; font-size: 12.5px; color: var(--muted); }
+.matrix td.cb { white-space: nowrap; font-size: 12.5px; font-family: var(--mono); }
+.matrix td.cb.muted { font-family: inherit; font-style: italic; }
+.matrix tbody tr.out-of-scope td { opacity: 0.55; }
+.matrix tbody tr.out-of-scope td.scope { font-style: italic; }

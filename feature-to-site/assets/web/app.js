@@ -1,15 +1,17 @@
 import {
   parseYaml,
-  dumpComponent,
-  normalizeComponent,
-  validateComponent,
-  nextFeatureId,
+  dumpGroupFile,
+  validateGroupFile,
+  groupsOf,
+  findFeature,
+  slugify,
+  addFeature,
   utf8ToBase64,
   applyBatch,
   sameFeature,
   batchCommitMessage,
 } from "./model.js";
-import { statusSet, statusInfo, tally, noteKeyFor, noteOrder, noun, countNoun, isRequirement, testColumn, coverage, excluded, included, done, riskDone, risky, coverageLevel, riskLevel, notSupportedLevel } from "./template.js";
+import { STATUSES, SCOPES, columnsOf, noteKeysOf, scopeOf, statusInfo, tally, donePct, checkboxLabel, checkboxCoverage, displayCode, compareCodes } from "./template.js";
 
 const DEFAULT_REPO = { name: "", branch: "main", path: "feature-table/data", tag_prefix: "feature-table/" };
 const LS = "featureTable.";
@@ -17,11 +19,14 @@ const $ = (selector, root = document) => root.querySelector(selector);
 // Present only in a standalone report produced by "Export HTML".
 const EMBEDDED = document.getElementById("embedded-data");
 const VERSION = new URLSearchParams(location.search).get("v");
+// URL filters that survive navigation between pages.
+const KEPT = ["scope", "status", "checkbox"];
 
 const state = {
-  meta: null,
-  components: [], // [{ path, sha, doc, base }]
-  index: new Map(), // feature id -> { entry, feature }
+  meta: null, // _meta.yaml; meta.columns is derived in memory from columnsOf(meta)
+  files: [], // [{ path, sha, doc, base }] one per category file
+  groups: new Map(), // group id -> { file, group, parentId, sectionId }
+  index: new Map(), // feature id -> { file, groupId, feature }
   source: null, // "live" | "snapshot" | "export"
   generated: null,
   versions: [], // [{ name, tag, date, tagger, message }]
@@ -29,10 +34,10 @@ const state = {
   user: null,
   focus: localStorage.getItem(`${LS}focus`),
   settings: JSON.parse(localStorage.getItem(`${LS}settings`) || "{}"),
-  filter: { status: "", text: "" },
+  filter: { text: "" },
   draft: null,
   saving: false,
-  selection: new Set(), // feature ids ticked for a batch status change
+  selection: new Set(), // feature ids ticked for a batch change
   batch: { column: null, value: null, note: "" },
   visibleIds: [],
 };
@@ -45,41 +50,29 @@ function esc(value) {
 const clone = (value) => JSON.parse(JSON.stringify(value));
 const statusOf = (feature, column) => feature.status?.[column] || "unset";
 const columnOf = (column) => (typeof column === "string" ? state.meta.columns.find((c) => c.id === column) : column);
-const setOf = (column) => statusSet(state.meta, columnOf(column));
-const openIds = (column) => setOf(column).filter((s) => !s.resolved).map((s) => s.id);
-const notDoneIds = (column) => [...openIds(column), "unset"];
-const statusLabel = (column, value) => statusInfo(state.meta, columnOf(column), value).label;
-const statusTitle = (column, value) => statusInfo(state.meta, columnOf(column), value).title;
-const pill = (column, value) => {
-  const info = statusInfo(state.meta, columnOf(column), value);
+const pill = (value) => {
+  const info = statusInfo(value);
   return `<span class="pill ${info.cls}" title="${esc(info.title)}">${esc(info.label)}</span>`;
 };
-const isReq = () => isRequirement(state.meta);
-const word = (n) => noun(state.meta, n);
-const cap = (text) => text.charAt(0).toUpperCase() + text.slice(1);
-const filterFields = () => (isReq() ? (state.meta.fields ?? []).filter((f) => f.filter && f.type === "enum") : []);
-const fieldFilters = (params = route().params) => Object.fromEntries(filterFields().map((f) => [f.id, params.get(f.id) ?? ""]));
-const tableFields = () => (isReq() ? (state.meta.fields ?? []).filter((f) => f.show === "table") : []);
-const keepQuery = () => {
-  const params = new URLSearchParams();
-  for (const [id, value] of Object.entries(fieldFilters())) if (value) params.set(id, value);
-  return params.toString();
-};
-const fieldValue = (f, item) => {
-  const v = item.fields?.[f.id];
-  if (v === undefined || v === null || v === "") return "";
-  return f.type === "enum" ? (f.values?.find((x) => x.id === v)?.label ?? v) : Array.isArray(v) ? v.join(", ") : String(v);
-};
-const platformName = (id) => (state.meta.platforms.find((p) => p.id === id)?.name ?? id);
-const noteName = (key) => state.meta.note_keys?.find((k) => k.id === key)?.name ?? platformName(key);
-const isDefaultColumn = (column) => !columnOf(column)?.status_set || columnOf(column).status_set === "default";
-const TONE_BAR = { yes: "var(--yes-bar)", no: "var(--no-bar)", open: "var(--tbd-bar)", neutral: "var(--tone-neutral-bar)", info: "var(--tone-info-bar)", warn: "var(--tone-warn-bar)" };
-const sectionOf = (componentId) => state.meta.sections.find((s) => s.id === componentId.split(".")[0]);
-const componentEntry = (id) => state.components.find((c) => c.doc.id === id);
+const statusLabel = (value) => statusInfo(value).label;
+const scopeLabel = (value) => SCOPES.find((s) => s.id === value)?.label ?? value;
+const isOut = (feature) => scopeOf(feature) === "out-of-scope";
+const platformName = (id) => state.meta.platforms.find((p) => p.id === id)?.name ?? id;
+const noteName = (key) => (key === "qa" ? "QA" : columnOf(key) ? columnTitle(columnOf(key)) : key);
+const sectionOf = (groupId) => state.meta.sections.find((s) => s.id === String(groupId).split(".")[0]);
+const sectionTitle = (section) => `${section.id} · ${section.name}`;
+const groupTitle = (group) => `${displayCode(group.id)} · ${group.name}`;
 const canEdit = () => state.source === "live" && state.settings.token && !state.version;
+const groupHref = (id) => `#/g/${id}${keepQuery() ? `?${keepQuery()}` : ""}`;
+
+function keepQuery(params = route().params) {
+  const out = new URLSearchParams();
+  for (const key of KEPT) if (params.get(key)) out.set(key, params.get(key));
+  return out.toString();
+}
 
 function columnTitle(column) {
-  return column.platform ? `${platformName(column.platform)} · ${column.name}` : column.name;
+  return `${platformName(column.platform)} · ${column.name}`;
 }
 
 function repo() {
@@ -92,15 +85,24 @@ function repo() {
   };
 }
 
-function counts(features, column = state.focus) {
-  return tally(isReq() ? included(features, state.meta) : features, state.meta, columnOf(column));
-}
-const notDone = (c) => c.open + c.unset;
-const isExcluded = (item) => isReq() && excluded(state.meta, item);
+const counts = (features, column = state.focus) => tally(features, column);
+const notDone = (c) => c.total - c.done;
 
 function allFeatures() {
-  return state.components.flatMap((entry) => entry.doc.features);
+  return [...state.index.values()].map((x) => x.feature);
 }
+
+/** Features of a group; for a category, its own features followed by its sub-categories'. */
+function featuresUnder(groupId) {
+  const hit = state.groups.get(groupId);
+  if (!hit) return [];
+  const own = hit.group.features ?? [];
+  if (hit.parentId) return own;
+  return [...own, ...childrenOf(hit.group).flatMap((c) => c.features ?? [])];
+}
+
+const childrenOf = (group) => [...(group.children ?? [])].sort((a, b) => compareCodes(a.id, b.id));
+const categoriesOf = (sectionId) => state.files.map((f) => f.doc).filter((d) => d.id.split(".")[0] === sectionId);
 
 function jiraKeys(text) {
   const projects = state.meta.jira_projects ?? [];
@@ -110,7 +112,7 @@ function jiraKeys(text) {
 }
 
 function featureJira(feature) {
-  return jiraKeys([feature.comment, ...Object.values(feature.notes ?? {})].join("\n"));
+  return jiraKeys([feature.description, ...Object.values(feature.notes ?? {})].join("\n"));
 }
 
 function linkify(text) {
@@ -125,14 +127,7 @@ function linkify(text) {
 }
 
 function columnGroups() {
-  const groups = [];
-  for (const column of state.meta.columns) {
-    const label = column.platform ? platformName(column.platform) : (column.group ?? "");
-    const last = groups.at(-1);
-    if (last && last.label === label) last.columns.push(column);
-    else groups.push({ label, platform: column.platform, columns: [column] });
-  }
-  return groups;
+  return state.meta.platforms.map((p) => ({ label: p.name, platform: p.id, columns: state.meta.columns.filter((c) => c.platform === p.id) }));
 }
 
 function toast(html, kind = "") {
@@ -211,9 +206,8 @@ async function loadLive() {
   const metaFile = loaded.find((f) => f.name === "_meta.yaml");
   if (!metaFile) throw new Error(`_meta.yaml not found in ${name}@${ref}:${path}`);
   state.meta = parseYaml(metaFile.text);
-  state.components = loaded
+  state.files = loaded
     .filter((f) => !f.name.startsWith("_"))
-    .sort((a, b) => a.name.localeCompare(b.name))
     .map((f) => {
       const doc = parseYaml(f.text);
       return { path: f.path, sha: f.sha, doc, base: clone(doc) };
@@ -256,7 +250,7 @@ async function loadSnapshot() {
     data = { ...data, ...(await versionRes.json()) };
   }
   state.meta = data.meta;
-  state.components = data.components.map((c) => ({ ...c, base: clone(c.doc) }));
+  state.files = data.files.map((f) => ({ ...f, base: clone(f.doc) }));
   state.source = "snapshot";
   state.version = version;
   state.generated = new Date(data.generated);
@@ -265,7 +259,7 @@ async function loadSnapshot() {
 function loadEmbedded() {
   const data = JSON.parse(EMBEDDED.textContent);
   state.meta = data.meta;
-  state.components = data.components.map((c) => ({ ...c, base: c.doc }));
+  state.files = data.files.map((f) => ({ ...f, base: f.doc }));
   state.source = "export";
   state.version = data.version;
   state.versions = data.version ? [data.version] : [];
@@ -294,34 +288,41 @@ async function load() {
       throw snapshotError;
     }
   }
+  // Derived in memory only; _meta.yaml is never written by the UI.
+  state.meta.columns = columnsOf(state.meta);
+  state.meta.sections = state.meta.sections ?? [];
+  state.files.sort((a, b) => compareCodes(a.doc.id, b.doc.id));
   rebuildIndex();
   const columns = state.meta.columns.map((c) => c.id);
-  if (!columns.includes(state.focus) || state.meta.columns.find((c) => c.id === state.focus)?.role === "test") {
-    const candidates = state.meta.columns.filter((c) => c.role !== "test").map((c) => c.id);
-    state.focus = [...candidates].reverse().find((id) => allFeatures().some((f) => f.status?.[id])) ?? candidates[0] ?? columns[0];
+  if (!columns.includes(state.focus)) {
+    state.focus = [...columns].reverse().find((id) => allFeatures().some((f) => f.status?.[id])) ?? columns[0];
   }
 }
 
 function rebuildIndex() {
+  state.groups = new Map();
   state.index = new Map();
-  for (const entry of state.components) {
-    for (const feature of entry.doc.features) state.index.set(feature.id, { entry, feature });
+  for (const file of state.files) {
+    for (const { group, parentId } of groupsOf(file.doc)) {
+      state.groups.set(group.id, { file, group, parentId, sectionId: group.id.split(".")[0] });
+      for (const feature of group.features ?? []) state.index.set(feature.id, { file, groupId: group.id, feature });
+    }
   }
   for (const id of state.selection) if (!state.index.has(id)) state.selection.delete(id);
 }
 
 /**
- * Commit a change to one component file. `apply(doc)` mutates a copy of the
+ * Commit a change to one category file. `apply(doc)` mutates a copy of the
  * document and returns it; on a concurrent-edit conflict it is re-run against
  * the latest remote copy, and it should throw when the change no longer applies.
  */
-async function commit(entry, apply, message) {
+async function commit(file, apply, message) {
   const { name, branch } = repo();
   const put = (doc, sha) => {
-    const errors = validateComponent(doc, state.meta, entry.path.split("/").pop());
+    const errors = validateGroupFile(doc, state.meta, file.path.split("/").pop());
     if (errors.length) throw Object.assign(new Error("Validation failed"), { errors });
-    const text = dumpComponent(doc, state.meta);
-    return gh(`/repos/${name}/contents/${encodePath(entry.path)}`, {
+    const text = dumpGroupFile(doc, state.meta);
+    return gh(`/repos/${name}/contents/${encodePath(file.path)}`, {
       method: "PUT",
       body: { message, content: utf8ToBase64(text), sha, branch },
     }).then((res) => ({ res, text }));
@@ -329,15 +330,15 @@ async function commit(entry, apply, message) {
 
   let result;
   try {
-    result = await put(apply(clone(entry.base)), entry.sha);
+    result = await put(apply(clone(file.base)), file.sha);
   } catch (e) {
     if (!(e.status === 409 || (e.status === 422 && /sha/i.test(e.message)))) throw e;
-    const latest = await readFileAt(entry.path, branch);
+    const latest = await readFileAt(file.path, branch);
     result = await put(apply(parseYaml(latest.text), true), latest.sha);
   }
-  entry.sha = result.res.content.sha;
-  entry.doc = parseYaml(result.text);
-  entry.base = clone(entry.doc);
+  file.sha = result.res.content.sha;
+  file.doc = parseYaml(result.text);
+  file.base = clone(file.doc);
   rebuildIndex();
   return result.res.commit;
 }
@@ -345,7 +346,7 @@ async function commit(entry, apply, message) {
 class ConflictError extends Error {}
 
 /**
- * Commit changes to several component files as ONE commit (Git Data API).
+ * Commit changes to several category files as ONE commit (Git Data API).
  * Each `apply(latestDoc)` receives the file as it is at the branch head and returns the
  * new document, throwing ConflictError when the change no longer applies. If the branch
  * moves before the ref update (non-fast-forward), everything is redone once from the new head.
@@ -356,22 +357,22 @@ async function commitFiles(changes, message) {
   for (let attempt = 0; ; attempt++) {
     const head = (await gh(`/repos/${name}/git/ref/${ref}`)).object.sha;
     const baseTree = (await gh(`/repos/${name}/git/commits/${head}`)).tree.sha;
-    const files = [];
-    for (const { entry, apply } of changes) {
-      const latest = await readFileAt(entry.path, head);
+    const written = [];
+    for (const { file, apply } of changes) {
+      const latest = await readFileAt(file.path, head);
       const doc = apply(parseYaml(latest.text));
-      const errors = validateComponent(doc, state.meta, entry.path.split("/").pop());
+      const errors = validateGroupFile(doc, state.meta, file.path.split("/").pop());
       if (errors.length) throw Object.assign(new Error("Validation failed"), { errors });
-      const text = dumpComponent(doc, state.meta);
+      const text = dumpGroupFile(doc, state.meta);
       const blob = await gh(`/repos/${name}/git/blobs`, {
         method: "POST",
         body: { content: utf8ToBase64(text), encoding: "base64" },
       });
-      files.push({ entry, text, sha: blob.sha });
+      written.push({ file, text, sha: blob.sha });
     }
     const tree = await gh(`/repos/${name}/git/trees`, {
       method: "POST",
-      body: { base_tree: baseTree, tree: files.map((f) => ({ path: f.entry.path, mode: "100644", type: "blob", sha: f.sha })) },
+      body: { base_tree: baseTree, tree: written.map((f) => ({ path: f.file.path, mode: "100644", type: "blob", sha: f.sha })) },
     });
     const created = await gh(`/repos/${name}/git/commits`, {
       method: "POST",
@@ -384,10 +385,10 @@ async function commitFiles(changes, message) {
       if (e.status === 422) throw new Error("Someone else saved at the same moment — press Save again.");
       throw e;
     }
-    for (const f of files) {
-      f.entry.sha = f.sha;
-      f.entry.doc = parseYaml(f.text);
-      f.entry.base = clone(f.entry.doc);
+    for (const f of written) {
+      f.file.sha = f.sha;
+      f.file.doc = parseYaml(f.text);
+      f.file.base = clone(f.file.doc);
     }
     rebuildIndex();
     return { sha: created.sha, html_url: created.html_url };
@@ -419,7 +420,7 @@ function render() {
   const content = $("#content");
   document.body.classList.toggle("exported", state.source === "export");
   let view;
-  if (parts[0] === "c" && componentEntry(parts[1])) view = viewComponent(parts[1]);
+  if (parts[0] === "g" && state.groups.has(parts[1])) view = viewGroup(parts[1]);
   else if (parts[0] === "search") view = viewSearch(params);
   else view = viewOverview();
   content.innerHTML = versionBanner() + view;
@@ -495,42 +496,29 @@ function versionBanner() {
   </div>`;
 }
 
-function countBadges(c, column = state.focus, { hideZero = true } = {}) {
-  return `<span class="counts">${setOf(column).map((s) =>
-    hideZero && !c.values[s.id] ? "" : `<span class="count ${statusInfo(state.meta, columnOf(column), s.id).cls}" title="${esc(s.label)}: ${esc(s.title)}">${c.values[s.id]}</span>`,
-  ).join("")}</span>`;
+/** In-scope features not DONE on the focus column. */
+function openBadge(c) {
+  if (!c.total) return "";
+  const n = notDone(c);
+  return n ? `<span class="count tone-open" title="${n} not done">${n}</span>` : `<span class="done" title="All done">✓</span>`;
 }
-
-// What still needs attention: open (TBD) items first, then items with no status yet.
-function openBadge(c, column = state.focus) {
-  if (isReq()) {
-    return notDone(c) ? `<span class="count tone-open" title="${notDone(c)} not done">${notDone(c)}</span>` : `<span class="done" title="All done">✓</span>`;
-  }
-  if (c.open) return isDefaultColumn(column)
-    ? `<span class="count tbd" title="${c.open} open (TBD)">${c.open}</span>`
-    : `<span class="count tone-open" title="${c.open} open">${c.open}</span>`;
-  if (c.unset) return `<span class="count unset" title="${c.unset} not set">${c.unset}</span>`;
-  return `<span class="done" title="All resolved">✓</span>`;
-}
-
-const resolvedOf = (c) => c.resolved;
-const totalOf = (c) => c.total;
 
 function renderSidebar(parts) {
   const all = counts(allFeatures());
-  const open = isReq() ? notDone(all) : all.open;
-  const dflt = isDefaultColumn(state.focus);
-  const openStatus = isReq() ? "notdone" : (openIds(state.focus)[0] ?? "unset");
+  const kept = keepQuery();
+  const current = parts[0] === "g" ? parts[1] : null;
+  const item = (group, sub) =>
+    `<a class="nav-item${sub ? " nav-sub" : ""} ${current === group.id ? "active" : ""}" href="${groupHref(group.id)}">
+        <span class="nav-id">${esc(displayCode(group.id))}</span><span class="nav-name">${esc(group.name)}</span>${openBadge(counts(featuresUnder(group.id)))}</a>`;
+  const openParams = new URLSearchParams(kept);
+  openParams.set("status", "notdone");
   let html = `
     <a class="nav-home ${parts.length === 0 ? "active" : ""}" href="#/">◎ Overview</a>
-    <a class="nav-home ${parts[0] === "search" ? "active" : ""}" href="#/search?status=${openStatus}${keepQuery() ? `&${keepQuery()}` : ""}">◔ ${isReq() ? "Not done" : "Open items"}${dflt ? " (TBD)" : ""} <span class="counts" style="margin-left:auto"><span class="count ${dflt ? "tbd" : "tone-open"}">${open}</span></span></a>`;
+    <a class="nav-home ${parts[0] === "search" ? "active" : ""}" href="#/search?${openParams}">◔ Not done <span class="counts" style="margin-left:auto"><span class="count tone-open">${notDone(all)}</span></span></a>`;
   for (const section of state.meta.sections) {
-    const entries = state.components.filter((e) => e.doc.id.split(".")[0] === section.id);
-    html += `<div class="nav-section"><h4>${esc(section.id)} · ${esc(section.name)}</h4>`;
-    for (const entry of entries) {
-      const active = parts[0] === "c" && parts[1] === entry.doc.id;
-      html += `<a class="nav-item ${active ? "active" : ""}" href="#/c/${entry.doc.id}${keepQuery() ? `?${keepQuery()}` : ""}">
-        <span class="nav-id">${esc(entry.doc.id)}</span><span class="nav-name">${esc(entry.doc.name)}</span>${openBadge(counts(entry.doc.features))}</a>`;
+    html += `<div class="nav-section" data-section="${esc(section.id)}"><h4>${esc(sectionTitle(section))}</h4>`;
+    for (const doc of categoriesOf(section.id)) {
+      html += `<div class="nav-group" data-group="${esc(doc.id)}">${item(doc, false)}${childrenOf(doc).map((c) => item(c, true)).join("")}</div>`;
     }
     html += `</div>`;
   }
@@ -539,130 +527,76 @@ function renderSidebar(parts) {
 
 // ---------------------------------------------------------------- overview
 
-function donut(c, column, size = 92) {
-  const total = totalOf(c) || 1;
+const TONE_BAR = { yes: "var(--yes-bar)", no: "var(--no-bar)", open: "var(--tbd-bar)", neutral: "var(--tone-neutral-bar)", info: "var(--tone-info-bar)", warn: "var(--tone-warn-bar)" };
+
+function donut(c, size = 92) {
+  const total = c.total || 1;
   const r = 38;
   const len = 2 * Math.PI * r;
   let offset = 0;
-  const arcs = setOf(column)
-    .map((s) => {
-      const key = s.id;
-      const color = TONE_BAR[s.tone];
-      const part = (c.values[key] / total) * len;
-      const arc = `<circle r="${r}" cx="50" cy="50" fill="none" stroke="${color}" stroke-width="13"
-        stroke-dasharray="${part} ${len - part}" stroke-dashoffset="${-offset}" transform="rotate(-90 50 50)"><title>${esc(s.label)}: ${c.values[key]}</title></circle>`;
-      offset += part;
-      return arc;
-    })
-    .join("");
-  const pct = Math.round((resolvedOf(c) / total) * 100);
+  const arcs = STATUSES.map((s) => {
+    const part = (c.values[s.id] / total) * len;
+    const arc = `<circle r="${r}" cx="50" cy="50" fill="none" stroke="${TONE_BAR[s.tone]}" stroke-width="13"
+        stroke-dasharray="${part} ${len - part}" stroke-dashoffset="${-offset}" transform="rotate(-90 50 50)"><title>${esc(s.label)}: ${c.values[s.id]}</title></circle>`;
+    offset += part;
+    return arc;
+  }).join("");
   return `<svg width="${size}" height="${size}" viewBox="0 0 100 100">
     <circle r="${r}" cx="50" cy="50" fill="none" stroke="var(--unset)" stroke-width="13"/>${arcs}
-    <text x="50" y="52" text-anchor="middle" font-size="19" fill="currentColor" font-weight="500">${pct}%</text>
-    <text x="50" y="66" text-anchor="middle" font-size="9" fill="currentColor" opacity="0.6">${isReq() ? "done" : "resolved"}</text></svg>`;
-}
-
-function openLine(c, column = state.focus) {
-  if (isReq()) {
-    if (!notDone(c)) return `<span class="open-line"><span class="done">✓</span> all done</span>`;
-    return `<span class="open-line muted">${notDone(c)} not done</span>`;
-  }
-  if (c.open) return `<span class="open-line"><span class="count ${isDefaultColumn(column) ? "tbd" : "tone-open"}">${c.open}</span> open</span>`;
-  if (c.unset === totalOf(c)) return `<span class="open-line muted">not set</span>`;
-  if (c.unset) return `<span class="open-line muted">${c.unset} not set</span>`;
-  return `<span class="open-line"><span class="done">✓</span> all resolved</span>`;
-}
-
-const levelClass = (level) => (level ? ` level-${level}` : "");
-const levelMark = (level) => (level && level !== "green" ? "⚠ " : "");
-
-function requirementCards(features) {
-  if (!state.meta.fields?.length) return "";
-  const cov = coverage(features, state.meta);
-  const focus = columnOf(state.focus);
-  const rd = riskDone(features, state.meta, focus);
-  const covLevel = coverageLevel(cov);
-  const rdLevel = riskLevel(rd);
-  return `${testColumn(state.meta) ? `<a class="card stat coverage${levelClass(covLevel)}" href="#/search">
-        <div class="stat-num">${cov.pct}<small>%</small></div>
-        <div class="stat-label">${levelMark(covLevel)}Test coverage</div>
-        <div class="stat-sub">YES ${cov.yes} · NO ${cov.no} · TBD ${cov.tbd} · not set ${cov.unset}</div>
-        <div class="stat-sub">of ${cov.total} ${word(cov.total)}</div>
-      </a>` : ""}
-      <a class="card stat risk${levelClass(rdLevel)}" href="#/search?risk=risky">
-        <div class="stat-num">${rd.done} / ${rd.total}</div>
-        <div class="stat-label">${levelMark(rdLevel)}Risk</div>
-        <div class="stat-sub">${rd.pct}% of risky ${word(2)} done on ${esc(focus.name)}</div>
-      </a>`;
+    <text x="50" y="52" text-anchor="middle" font-size="19" fill="currentColor" font-weight="500">${donePct(c)}%</text>
+    <text x="50" y="66" text-anchor="middle" font-size="9" fill="currentColor" opacity="0.6">done</text></svg>`;
 }
 
 function viewOverview() {
   const features = allFeatures();
   const c = counts(features);
-  const focus = state.meta.columns.find((col) => col.id === state.focus);
-  const total = totalOf(c) || 1;
-  const dflt = isDefaultColumn(focus);
-  const req = isReq();
-  const listed = req ? included(features, state.meta).length : features.length;
-
+  const focus = columnOf(state.focus);
+  const out = features.filter(isOut).length;
+  const cov = checkboxCoverage(features);
   const platformCards = columnGroups()
-    .map((group) => ({ ...group, columns: group.columns.filter((col) => col.role !== "test") }))
-    .filter((group) => group.columns.length)
-    .map((group) => {
-      const platform = state.meta.platforms.find((p) => p.id === group.platform);
-      const notes = state.meta.sections
-        .map((s) => s.notes?.[group.platform])
-        .filter(Boolean)
-        .map((n) => `<div>${linkify(n)}</div>`)
-        .join("");
-      return `<div class="card card-pad">
-        <div class="platform-head"><h3>${esc(group.label || "Status")}</h3><span class="muted">${esc(platform?.hardware ?? group.columns[0].hint ?? "")}</span></div>
+    .map(
+      (group) => `<div class="card card-pad">
+        <div class="platform-head"><h3>${esc(group.label)}</h3></div>
         <div class="donuts">${group.columns
           .map((col) => {
             const cc = counts(features, col.id);
             return `<div class="donut ${col.id === state.focus ? "focused" : ""}" data-focus="${col.id}" title="Focus on ${esc(columnTitle(col))}">
-              ${donut(cc, col)}
+              ${donut(cc)}
               <span class="donut-name">${esc(col.name)}</span>
-              ${openLine(cc, col)}
-              <span class="hint">${setOf(col).filter((s) => s.resolved).map((s) => `${esc(s.label)} ${cc.values[s.id]}`).join(" · ")}</span>
+              <span class="hint">No ${cc.values.no} · In progress ${cc.values["in-progress"]} · not set ${cc.unset}</span>
             </div>`;
           })
           .join("")}</div>
-        ${notes ? `<div class="platform-notes">${notes}</div>` : ""}
-      </div>`;
-    })
+      </div>`,
+    )
     .join("");
-
+  const row = (group, sub) => {
+    const cc = counts(featuresUnder(group.id));
+    const n = cc.total || 1;
+    return `<a class="comp-row${sub ? " sub" : ""} ${notDone(cc) ? "has-open" : ""}" href="#/g/${group.id}">
+      <span class="cid">${esc(displayCode(group.id))}</span>
+      <span class="cname">${esc(group.name)}</span>
+      <span class="cdesc" title="${esc(group.description)}">${esc(group.description ?? "")}</span>
+      <span class="bar">${STATUSES.map((s) => `<span class="tone-${s.tone}" style="width:${(cc.values[s.id] / n) * 100}%"></span>`).join("")}</span>
+      <span class="comp-status"><span class="hint">${cc.done}/${cc.total}</span>${openBadge(cc)}</span>
+    </a>`;
+  };
   const sections = state.meta.sections
     .map((section) => {
-      const entries = state.components.filter((e) => e.doc.id.split(".")[0] === section.id);
-      if (!entries.length) return "";
-      const rows = entries
-        .map((entry) => {
-          const cc = counts(entry.doc.features);
-          const n = cc.total || 1;
-          return `<a class="comp-row ${(req ? notDone(cc) : cc.open) ? "has-open" : ""}" href="#/c/${entry.doc.id}">
-            <span class="cid">${esc(entry.doc.id)}</span>
-            <span class="cname">${esc(entry.doc.name)}</span>
-            <span class="cdesc" title="${esc(entry.doc.description)}">${esc(entry.doc.description ?? "")}</span>
-            <span class="bar">${setOf(state.focus).map((s) => `<span class="${statusInfo(state.meta, columnOf(state.focus), s.id).cls}" style="width:${(cc.values[s.id] / n) * 100}%"></span>`).join("")}</span>
-            <span class="comp-status"><span class="hint">${resolvedOf(cc)}/${cc.total}</span>${openBadge(cc)}</span>
-          </a>`;
-        })
-        .join("");
+      const docs = categoriesOf(section.id);
+      if (!docs.length) return "";
       return `<div class="section-block">
-        <h2>${esc(section.id)} · ${esc(section.name)}</h2>
+        <h2>${esc(sectionTitle(section))}</h2>
         <div class="sub">${esc(section.description ?? "")}</div>
-        <div class="card comp-list">${rows}</div>
+        <div class="card comp-list">${docs.map((d) => row(d, false) + childrenOf(d).map((ch) => row(ch, true)).join("")).join("")}</div>
       </div>`;
     })
     .join("");
-
   return `
     <div class="page-head">
       <div>
         <h1>${esc(state.meta.title)}</h1>
-        <div class="sub">${listed} ${countNoun(state.meta, listed)} in ${state.components.length} components · counts below are for
+        <div class="sub">${features.length} features in ${state.groups.size} groups · counts below are for
           <strong>${esc(columnTitle(focus))}</strong></div>
       </div>
       <div class="actions">
@@ -671,110 +605,110 @@ function viewOverview() {
       </div>
     </div>
     <div class="grid stats">
-      ${req ? `<a class="card stat done" href="#/search">
-        <div class="stat-num">${Math.round((resolvedOf(c) / total) * 100)}<small>%</small></div>
-        <div class="stat-label">Done</div>
-        <div class="stat-sub">${resolvedOf(c)} of ${totalOf(c)} ${word(totalOf(c))}</div>
-      </a>` : dflt ? `<a class="card stat open" href="#/search?status=tbd">
-        <div class="stat-num">${c.open}</div>
-        <div class="stat-label">Open · TBD</div>
-        <div class="stat-sub">Not yet verified or still under discussion</div>
-      </a>` : `<a class="card stat open" href="#/search?status=${openIds(state.focus)[0] ?? "unset"}">
-        <div class="stat-num">${c.open}</div>
-        <div class="stat-label">Open</div>
-        <div class="stat-sub">Not yet resolved</div>
-      </a>`}
-      ${req ? "" : `<a class="card stat resolved" href="#/search">
-        <div class="stat-num">${Math.round((resolvedOf(c) / total) * 100)}<small>%</small></div>
-        <div class="stat-label">Resolved</div>
-        <div class="stat-sub">${resolvedOf(c)} of ${totalOf(c)} ${dflt ? "decided (YES or NO)" : "resolved"}</div>
-      </a>`}
-      ${dflt ? `<a class="card stat supported" href="#/search?status=supported">
-        <div class="stat-num">${c.values.supported}</div>
-        <div class="stat-label">YES</div>
-        <div class="stat-sub">Supported / in scope</div>
+      <a class="card stat open" href="#/search?status=notdone">
+        <div class="stat-num">${notDone(c)}</div>
+        <div class="stat-label">Not done</div>
+        <div class="stat-sub">In-scope features not DONE</div>
       </a>
-      <a class="card stat unsupported" href="#/search?status=unsupported">
-        <div class="stat-num">${c.values.unsupported}</div>
-        <div class="stat-label">NO</div>
-        <div class="stat-sub">Not supported / out of scope</div>
-      </a>` : setOf(state.focus).map((s) => {
-        const lv = req && s.id === "not-supported" ? notSupportedLevel(c.values[s.id]) : null;
-        return `<a class="card stat ${statusInfo(state.meta, focus, s.id).cls}${levelClass(lv)}" href="#/search?status=${esc(s.id)}">
-        <div class="stat-num">${c.values[s.id]}</div>
-        <div class="stat-label">${levelMark(lv)}${esc(s.label)}</div>
-        <div class="stat-sub">${esc(s.title)}</div>
-      </a>`;
-      }).join("")}
-      ${isReq() ? `${requirementCards(features)}\n      ` : ""}${c.unset ? `<a class="card stat unset" href="#/search?status=unset"><div class="stat-num">${c.unset}</div><div class="stat-label">Not set</div><div class="stat-sub">No status for this ${req ? "phase" : "milestone"}</div></a>` : ""}
+      <a class="card stat resolved" href="#/search?status=done">
+        <div class="stat-num">${donePct(c)}<small>%</small></div>
+        <div class="stat-label">DONE</div>
+        <div class="stat-sub">${c.done} of ${c.total} in scope</div>
+      </a>
+      <a class="card stat" href="#/search?scope=out-of-scope">
+        <div class="stat-num">${out}</div>
+        <div class="stat-label">Out-of-scope</div>
+        <div class="stat-sub">${c.total} in scope</div>
+      </a>
+      <a class="card stat" href="#/search?checkbox=has&scope=in-scope">
+        <div class="stat-num">${cov.pct}<small>%</small></div>
+        <div class="stat-label">Checkbox coverage</div>
+        <div class="stat-sub">${cov.with} of ${cov.total} in scope</div>
+      </a>
     </div>
     <div class="grid platforms">${platformCards}</div>
     <div class="legend" style="margin:-8px 0 24px">
-      ${dflt ? `<span><i style="background:var(--yes-bar)"></i><b>YES</b> resolved – supported / in scope</span>
-      <span><i style="background:var(--no-bar)"></i><b>NO</b> resolved – not supported / out of scope</span>
-      <span><i style="background:var(--tbd-bar)"></i><b>TBD</b> open – not yet verified / under discussion</span>` : setOf(focus).map((s) => `<span><i style="background:${TONE_BAR[s.tone]}"></i><b>${esc(s.label)}</b> ${req ? (s.resolved ? "done" : "not done") : s.resolved ? "resolved" : "open"} – ${esc(s.title)}</span>`).join("\n      ")}
+      ${STATUSES.map((s) => `<span><i style="background:${TONE_BAR[s.tone]}"></i><b>${esc(s.label)}</b> ${esc(s.title)}</span>`).join("\n      ")}
       <span><i style="background:var(--unset)"></i>Not set</span>
-      <span>· Click a chart to change the focus ${req ? "phase" : "milestone"}.</span>
+      <span>· Click a chart to change the focus column.</span>
     </div>
     ${sections}`;
 }
 
-// ---------------------------------------------------------------- component & search views
+// ---------------------------------------------------------------- group & search views
 
-function viewComponent(id) {
-  const entry = componentEntry(id);
-  const doc = entry.doc;
+function viewGroup(id) {
+  const { group, parentId } = state.groups.get(id);
   const section = sectionOf(id);
-  const notes = Object.entries(doc.notes ?? {})
-    .map(([key, text]) => `<div class="note-card"><header>${esc(noteName(key))}</header><pre>${linkify(text)}</pre></div>`)
-    .join("");
+  const parent = parentId ? state.groups.get(parentId).group : null;
+  const crumbs = [`<a href="#/">Overview</a>`, esc(section ? sectionTitle(section) : id.split(".")[0])];
+  if (parent) crumbs.push(`<a href="${groupHref(parent.id)}">${esc(groupTitle(parent))}</a>`);
+  crumbs.push(esc(groupTitle(group)));
   return `
-    <div class="crumbs"><a href="#/">Overview</a> / ${esc(section?.name ?? "")}</div>
+    <div class="crumbs">${crumbs.join(" / ")}</div>
     <div class="page-head">
       <div>
-        <h1>${esc(doc.id)} · ${esc(doc.name)}</h1>
-        <div class="sub">${esc(doc.description ?? "")}</div>
+        <h1>${esc(groupTitle(group))}</h1>
+        <div class="sub">${esc(group.description ?? "")}</div>
       </div>
       <div class="actions">
-        <a class="btn" href="${hrefWith({ open: doc.id })}">ⓘ Component info</a>
-        ${canEdit() ? `<a class="btn btn-primary" href="${hrefWith({ open: `new:${doc.id}` })}">＋ Add ${word(1)}</a>` : ""}
+        <a class="btn" href="${hrefWith({ open: group.id })}">ⓘ Info</a>
+        ${canEdit() ? `<a class="btn btn-primary" href="${hrefWith({ open: `new:${group.id}` })}">＋ Add feature</a>` : ""}
       </div>
     </div>
-    ${notes ? `<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(280px,1fr));margin-bottom:12px">${notes}</div>` : ""}
     <div class="toolbar">
       <span id="chips-host"></span>
-      <input class="filter-input" id="filter-text" placeholder="Filter this component…" value="${esc(state.filter.text)}">
+      <input class="filter-input" id="filter-text" placeholder="Filter features…" value="${esc(state.filter.text)}">
     </div>
     <div class="card table-wrap" id="list-host"></div>`;
 }
 
+function filterTitle(params) {
+  const status = params.get("status");
+  const scope = params.get("scope");
+  const parts = [];
+  if (status) parts.push(status === "notdone" ? "Not done" : statusLabel(status));
+  if (scope) parts.push(scopeLabel(scope));
+  return parts.length ? `${parts.join(", ")} features` : "All features";
+}
+
 function viewSearch(params) {
-  state.filter.status = params.get("status") ?? "";
   const q = params.get("q") ?? "";
   return `
     <div class="crumbs"><a href="#/">Overview</a> / Search</div>
     <div class="page-head">
       <div>
-        <h1>${q ? `Results for “${esc(q)}”` : state.filter.status ? `${esc(state.filter.status === "notdone" ? "Not done" : statusLabel(state.focus, state.filter.status))} ${word(2)}` : `All ${word(2)}`}</h1>
-        <div class="sub">Status filter applies to <strong>${esc(columnTitle(state.meta.columns.find((c) => c.id === state.focus)))}</strong>.</div>
+        <h1>${q ? `Results for “${esc(q)}”` : esc(filterTitle(params))}</h1>
+        <div class="sub">Status filter applies to <strong>${esc(columnTitle(columnOf(state.focus)))}</strong>.</div>
       </div>
     </div>
     <div class="toolbar"><span id="chips-host"></span></div>
     <div class="card table-wrap" id="list-host"></div>`;
 }
 
-function matches(entry, feature, text) {
+function matches(feature, text) {
   if (!text) return true;
-  const gone = isExcluded(feature);
-  const extra = isReq() ? (state.meta.fields ?? []).filter((f) => f.type !== "enum" && (!gone || keptWhenExcluded(f))).map((f) => fieldValue(f, feature)) : [];
-  const hay = [feature.id, feature.name, ...(isReq() ? [] : [feature.label]), feature.comment, entry.doc.name, ...(gone ? [] : Object.values(feature.notes ?? {})), ...extra]
-    .join("\n")
-    .toLowerCase();
+  const hay = [feature.id, feature.name, feature.description, feature.checkbox, ...Object.values(feature.notes ?? {})].join("\n").toLowerCase();
   return text
     .toLowerCase()
     .split(/\s+/)
     .filter(Boolean)
     .every((word) => hay.includes(word));
+}
+
+/** The table blocks for the current page: [{ group, heading, features }]. */
+function listBlocks(parts) {
+  if (parts[0] === "search") {
+    return state.files.flatMap((file) =>
+      [file.doc, ...childrenOf(file.doc)].map((group) => ({ group, heading: true, features: group.features ?? [] })),
+    );
+  }
+  const { group, parentId } = state.groups.get(parts[1]);
+  const children = parentId ? [] : childrenOf(group);
+  const blocks = [];
+  if ((group.features ?? []).length || !children.length) blocks.push({ group, heading: false, features: group.features ?? [] });
+  for (const child of children) blocks.push({ group: child, heading: true, features: child.features ?? [] });
+  return blocks;
 }
 
 function renderList() {
@@ -783,95 +717,77 @@ function renderList() {
   const { parts, params } = route();
   const inSearch = parts[0] === "search";
   const text = inSearch ? (params.get("q") ?? "") : state.filter.text;
-  const entries = inSearch ? state.components : [componentEntry(parts[1])];
-
-  const filters = fieldFilters(params);
-  const exField = isReq() ? state.meta.exclude_when?.field : null;
-  const fieldHit = (f, id, v) => (id === "risk" && v === "risky" ? f.fields?.risk !== "none" : f.fields?.[id] === v);
-  // An excluded item is listed only when no filter other than its own exclusion value is active.
-  const passes = (f, skip) =>
-    Object.entries(filters).every(([id, v]) => id === skip || !v || (isExcluded(f) ? id === exField && fieldHit(f, id, v) : fieldHit(f, id, v)));
-  const textAll = entries.flatMap((entry) => entry.doc.features.filter((f) => matches(entry, f, text)).map((f) => ({ entry, f })));
-  const textMatched = textAll.filter(({ f }) => passes(f));
-  const c = counts(textMatched.map((x) => x.f));
-  const chip = (key, label, n) =>
-    `<button class="chip ${state.filter.status === key ? "active" : ""}" data-status-filter="${esc(key)}">${esc(label)}<span class="n">${n}</span></button>`;
-  const set = setOf(state.focus);
-  const notDoneChip = isReq() ? chip("notdone", "Not done", notDone(c)) : "";
-  const chipOrder = isDefaultColumn(state.focus) ? ["tbd", "supported", "unsupported"].map((id) => set.find((s) => s.id === id)) : [...set.filter((s) => !s.resolved), ...set.filter((s) => s.resolved)];
-  const fieldChips = filterFields()
-    .map((fld) => {
-      const pool = textAll.filter(({ f }) => passes(f, fld.id) && (!isExcluded(f) || (fld.id === exField && !state.filter.status)));
-      const one = (value, label, n) =>
-        `<button class="chip ${filters[fld.id] === value ? "active" : ""}" data-field-filter="${esc(fld.id)}" data-value="${esc(value)}">${esc(label)}<span class="n">${n}</span></button>`;
-      return `<span class="chips" data-chips="${esc(fld.id)}"><span class="chips-label">${esc(fld.name)}</span>${one("", "All", textAll.filter(({ f }) => passes(f, fld.id) && (!isExcluded(f) || !state.filter.status)).length)}${(fld.values ?? []).map((v) => one(v.id, v.label, pool.filter(({ f }) => f.fields?.[fld.id] === v.id).length)).join("")}${fld.id === "risk" ? one("risky", "Risky", pool.filter(({ f }) => fieldHit(f, "risk", "risky")).length) : ""}</span>`;
-    })
-    .join("");
-  $("#chips-host").innerHTML = `<span class="chips">${chip("", "All", textMatched.length)}${chipOrder.map((s) => chip(s.id, s.label, c.values[s.id])).join("")}${chip("unset", "Not set", c.unset)}${notDoneChip}</span>${fieldChips}`;
-
-  const statusPass = (f) => {
-    const want = state.filter.status;
-    if (!want) return true;
-    if (isExcluded(f)) return false;
-    return want === "notdone" ? notDoneIds(state.focus).includes(statusOf(f, state.focus)) : statusOf(f, state.focus) === want;
+  const want = { scope: params.get("scope") ?? "", status: params.get("status") ?? "", checkbox: params.get("checkbox") ?? "" };
+  const pass = {
+    scope: (f) => !want.scope || scopeOf(f) === want.scope,
+    status: (f) => !want.status || (!isOut(f) && (want.status === "notdone" ? statusOf(f, state.focus) !== "done" : statusOf(f, state.focus) === want.status)),
+    checkbox: (f) => !want.checkbox || (want.checkbox === "has" ? Boolean(f.checkbox) : !f.checkbox),
   };
-  const rows = textMatched.filter(({ f }) => statusPass(f));
-  if (!rows.length) {
-    host.innerHTML = `<div class="empty">No matching ${word(2)}.</div>`;
+  const passAll = (f, skip) => Object.entries(pass).every(([k, fn]) => k === skip || fn(f));
+
+  const blocks = listBlocks(parts);
+  const pool = blocks.flatMap((b) => b.features).filter((f) => matches(f, text));
+  const chip = (key, value, label, n) =>
+    `<button class="chip ${want[key] === value ? "active" : ""}" data-filter="${key}" data-value="${esc(value)}">${esc(label)}<span class="n">${n}</span></button>`;
+  const scopePool = pool.filter((f) => passAll(f, "scope"));
+  const statusPool = pool.filter((f) => passAll(f, "status"));
+  const c = counts(statusPool);
+  const boxPool = pool.filter((f) => passAll(f, "checkbox"));
+  $("#chips-host").innerHTML = [
+    `<span class="chips" data-chips="scope"><span class="chips-label">Scope</span>${chip("scope", "", "All", scopePool.length)}${SCOPES.map((s) => chip("scope", s.id, s.label, scopePool.filter((f) => scopeOf(f) === s.id).length)).join("")}</span>`,
+    `<span class="chips" data-chips="status"><span class="chips-label">Status</span>${chip("status", "", "All", statusPool.length)}${STATUSES.map((s) => chip("status", s.id, s.label, c.values[s.id])).join("")}${chip("status", "unset", "Not set", c.unset)}${chip("status", "notdone", "Not done", notDone(c))}</span>`,
+    `<span class="chips" data-chips="checkbox"><span class="chips-label">Checkbox</span>${chip("checkbox", "", "All", boxPool.length)}${chip("checkbox", "has", "Has checkbox", boxPool.filter((f) => f.checkbox).length)}${chip("checkbox", "none", "Not supported", boxPool.filter((f) => !f.checkbox).length)}</span>`,
+  ].join("");
+
+  const shown = blocks.map((b) => ({ ...b, rows: b.features.filter((f) => matches(f, text) && passAll(f)) })).filter((b) => b.rows.length);
+  if (!shown.length) {
+    const none = !blocks.some((b) => b.features.length);
+    host.innerHTML = `<div class="empty">${none ? "No features in this group yet." : "No matching features."}</div>`;
+    state.visibleIds = [];
     return;
   }
 
   const groups = columnGroups();
   const open = params.get("open");
   const selectable = canEdit();
-  state.visibleIds = rows.filter(({ f }) => !isExcluded(f)).map(({ f }) => f.id);
+  state.visibleIds = shown.flatMap((b) => b.rows.map((f) => f.id));
+  const width = (selectable ? 1 : 0) + 2 + state.meta.columns.length + 2;
   const selCell = (id) =>
     selectable ? `<td class="sel"><input type="checkbox" data-select="${esc(id)}" ${state.selection.has(id) ? "checked" : ""} aria-label="Select ${esc(id)}"></td>` : "";
-  let body = "";
-  let lastComponent = null;
-  for (const { entry, f } of rows) {
-    if (inSearch && entry !== lastComponent) {
-      body += `<tr class="comp-heading"><td colspan="${3 + tableFields().length + state.meta.columns.length + (selectable ? 1 : 0)}"><a href="#/c/${entry.doc.id}${keepQuery() ? `?${keepQuery()}` : ""}">${esc(entry.doc.id)} · ${esc(entry.doc.name)}</a></td></tr>`;
-      lastComponent = entry;
-    }
-    if (isExcluded(f)) {
-      const exField = state.meta.exclude_when.field;
-      body += `<tr data-open="${esc(f.id)}" class="excluded ${open === f.id ? "selected" : ""}">
-      ${selectable ? `<td class="sel"></td>` : ""}<td class="fid">${esc(f.id)}</td>
-      <td><div class="fname">${esc(f.name)}</div>${f.label && !isReq() ? `<div class="flabel">${esc(f.label)}</div>` : ""}</td>
-      ${tableFields().map((fld) => `<td class="ffield">${fld.id === exField ? esc(fieldValue(fld, f)) : ""}</td>`).join("")}<td class="ex-note grp-start" colspan="${state.meta.columns.length + 1}">Out of scope</td>
-    </tr>`;
-      continue;
-    }
+  const featureRow = (f) => {
+    const out = isOut(f);
     const noteCount = Object.keys(f.notes ?? {}).length;
-    body += `<tr data-open="${esc(f.id)}" class="${open === f.id ? "selected" : ""} ${(isReq() ? notDoneIds(state.focus) : openIds(state.focus)).includes(statusOf(f, state.focus)) ? "is-open" : ""} ${state.selection.has(f.id) ? "picked" : ""}">
-      ${selCell(f.id)}<td class="fid">${esc(f.id)}</td>
-      <td><div class="fname">${esc(f.name)}</div>${f.label && !isReq() ? `<div class="flabel">${esc(f.label)}</div>` : ""}</td>
-      ${tableFields().map((fld) => `<td class="ffield ${f.fields?.[fld.id] ? `${esc(fld.id)}-${esc(f.fields[fld.id])}` : ""}">${esc(fieldValue(fld, f))}</td>`).join("")}${groups
-        .flatMap((g) => g.columns.map((col, i) => ({ col, first: i === 0 })))
-        .map(({ col, first }) => {
-          const s = statusOf(f, col.id);
-          const cell = pill(col, s);
-          return `<td class="st ${first ? "grp-start" : ""} ${col.id === state.focus ? "focus" : ""}">${cell}</td>`;
-        })
-        .join("")}
+    const cls = [out ? "out-of-scope" : "", open === f.id ? "selected" : "", !out && statusOf(f, state.focus) !== "done" ? "is-open" : "", state.selection.has(f.id) ? "picked" : ""].filter(Boolean).join(" ");
+    const cells = groups
+      .flatMap((g) => g.columns.map((col, i) => ({ col, first: i === 0 })))
+      .map(({ col, first }) => `<td class="st${first ? " grp-start" : ""}${col.id === state.focus ? " focus" : ""}">${out ? "" : pill(statusOf(f, col.id))}</td>`)
+      .join("");
+    return `<tr data-open="${esc(f.id)}"${cls ? ` class="${cls}"` : ""}>
+      ${selCell(f.id)}<td class="feat"><div class="fname">${esc(f.name)}${f.custom ? ` <span class="tag">custom</span>` : ""}</div><div class="fid">${esc(f.id)}</div></td>
+      <td class="scope">${esc(scopeLabel(scopeOf(f)))}</td>${cells}
+      <td class="cb grp-start${f.checkbox ? "" : " muted"}"${f.checkbox ? ` title="${esc(f.checkbox)}"` : ""}>${esc(checkboxLabel(f.checkbox))}</td>
       <td class="extra">${featureJira(f)
         .map((k) => `<a class="jira" href="${esc(state.meta.jira_url + k)}" target="_blank" rel="noopener">${k}</a>`)
         .join("")}${noteCount ? `<span class="has-notes" title="${noteCount} note(s)">🗒 ${noteCount}</span>` : ""}</td>
     </tr>`;
-  }
+  };
+  const body = shown
+    .map(
+      (b) => `<tbody data-group="${esc(b.group.id)}">${b.heading ? `<tr class="comp-heading"><td colspan="${width}"><a href="${groupHref(b.group.id)}">${esc(groupTitle(b.group))}</a></td></tr>` : ""}${b.rows.map(featureRow).join("")}</tbody>`,
+    )
+    .join("");
   const allPicked = state.visibleIds.length > 0 && state.visibleIds.every((id) => state.selection.has(id));
   const selHead = selectable
     ? `<th class="sel"><input type="checkbox" data-select-all ${allPicked ? "checked" : ""} title="Select all visible rows" aria-label="Select all visible rows"></th>`
     : "";
   host.innerHTML = `<table class="matrix">
     <thead>
-      <tr class="groups">${selectable ? "<th></th>" : ""}<th></th><th></th>${tableFields().map(() => "<th></th>").join("")}${groups.map((g) => `<th colspan="${g.columns.length}" class="grp-start">${esc(g.label)}</th>`).join("")}<th></th></tr>
-      <tr class="cols">${selHead}<th>ID</th><th>${cap(word(1))}</th>${tableFields().map((fld) => `<th>${esc(fld.name)}</th>`).join("")}${groups
-        .flatMap((g) => g.columns.map((col, i) => `<th class="st ${i === 0 ? "grp-start" : ""} ${col.id === state.focus ? "focus" : ""}">${esc(col.name)}</th>`))
-        .join("")}<th>Jira · Notes</th></tr>
+      <tr class="groups">${selectable ? "<th></th>" : ""}<th></th><th></th>${groups.map((g) => `<th colspan="${g.columns.length}" class="grp-start">${esc(g.label)}</th>`).join("")}<th class="grp-start"></th><th></th></tr>
+      <tr class="cols">${selHead}<th>Feature</th><th>Scope</th>${groups
+        .flatMap((g) => g.columns.map((col, i) => `<th class="st${i === 0 ? " grp-start" : ""}${col.id === state.focus ? " focus" : ""}">${esc(col.name)}</th>`))
+        .join("")}<th class="grp-start">Checkbox</th><th>Jira · Notes</th></tr>
     </thead>
-    <tbody>${body}</tbody></table>`;
+    ${body}</table>`;
   syncSelectAll();
 }
 
@@ -897,23 +813,21 @@ function renderDrawer(key) {
     return;
   }
   if (key.startsWith("new:")) {
-    const entry = componentEntry(key.slice(4));
-    if (!entry || !canEdit()) return closeDrawer();
+    const groupId = key.slice(4);
+    if (!state.groups.has(groupId) || !canEdit()) return closeDrawer();
     if (state.draft?.key !== key) {
-      state.draft = { key, kind: "feature", isNew: true, entry, data: { id: isReq() ? "" : nextFeatureId(entry.doc), name: "", status: {}, ...(isReq() ? { fields: {} } : {}), notes: {} } };
+      state.draft = { key, kind: "new", groupId, data: { id: "", name: "", description: "", checkbox: "" }, idEdited: false };
     }
-    drawer.innerHTML = featureEditor();
+    drawer.innerHTML = addEditor();
     return;
   }
-  const comp = componentEntry(key);
-  if (comp) {
-    if (state.draft?.key === key) drawer.innerHTML = componentEditor();
-    else drawer.innerHTML = componentView(comp);
+  if (state.groups.has(key)) {
+    drawer.innerHTML = groupView(state.groups.get(key));
     return;
   }
   const hit = state.index.get(key);
   if (!hit) {
-    drawer.innerHTML = `<div class="drawer-body empty">${cap(word(1))} ${esc(key)} not found.</div>`;
+    drawer.innerHTML = `<div class="drawer-body empty">Feature ${esc(key)} not found.</div>`;
     return;
   }
   drawer.innerHTML = state.draft?.key === key ? featureEditor() : featureView(hit);
@@ -925,10 +839,11 @@ function closeDrawer() {
   location.hash = hrefWith({ open: null });
 }
 
-function drawerHead(entry, title, tags = "") {
+function drawerHead(groupId, title, tags = "") {
+  const group = state.groups.get(groupId)?.group;
   return `<div class="drawer-head">
     <div>
-      <div class="crumbs"><a href="#/c/${entry.doc.id}">${esc(entry.doc.id)} · ${esc(entry.doc.name)}</a></div>
+      <div class="crumbs">${group ? `<a href="${groupHref(group.id)}">${esc(groupTitle(group))}</a>` : ""}</div>
       <h2>${esc(title)}</h2>
       <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">${tags}</div>
     </div>
@@ -936,64 +851,10 @@ function drawerHead(entry, title, tags = "") {
   </div>`;
 }
 
-function fieldHtml(fld, item) {
-  const v = item.fields?.[fld.id];
-  if (fld.type === "list") {
-    const links = (Array.isArray(v) ? v : []).map((x) => (fld.link === "jira" && state.meta.jira_url ? `<a class="jira" href="${esc(state.meta.jira_url + x)}" target="_blank" rel="noopener">${esc(x)}</a>` : esc(x)));
-    return links.join(" ");
-  }
-  if (fld.type === "text") return linkify(v ?? "");
-  return esc(fieldValue(fld, item));
-}
-
-function requirementBody(feature) {
-  const all = state.meta.fields ?? [];
-  const exField = state.meta.exclude_when?.field;
-  const blockFields = (name) => all.filter((f) => f.block === name);
-  const row = (f, hideEmpty = false) => {
-    const empty = fieldValue(f, feature) === "";
-    return hideEmpty && empty ? "" : `<div class="field-label">${esc(f.name)}</div><div class="prose">${empty ? `<span class="muted">—</span>` : fieldHtml(f, feature)}</div>`;
-  };
-  const section = (id, title, inner) => `<section class="drawer-block" data-block="${id}"><h3 class="block-title">${esc(title)}</h3>${inner}</section>`;
-  const reqFields = all.filter((f) => !f.block && (f.show === "detail" || f.id === exField));
-  const requirements = section("requirements", "Requirements",
-    `${feature.comment ? `<div class="field-label">Description / comment</div><div class="prose">${linkify(feature.comment)}</div>` : ""}${reqFields.map((f) => row(f)).join("")}`);
-  if (isExcluded(feature)) return requirements;
-  const notes = (...keys) => notesCards(Object.fromEntries(keys.filter((k) => feature.notes?.[k]).map((k) => [k, feature.notes[k]])));
-  const phases = state.meta.columns.filter((c) => c.role !== "test");
-  const tests = state.meta.columns.filter((c) => c.role === "test");
-  const plan = blockFields("test-plan").filter((f) => fieldValue(f, feature) !== "");
-  const phasePill = (c) => `<div class="exec-phase"><div class="hint">${esc(c.name)}</div>${pill(c, statusOf(feature, c.id))}</div>`;
-  const discovery = section("discovery", "Discovery", blockFields("discovery").map((f) => row(f)).join("") + notes("discovery"));
-  const execution = section("execution", "Project execution",
-    `<div class="exec-phases">${phases.map(phasePill).join("")}</div>${notes(...phases.map((c) => noteKeyFor(c, state.meta)))}${blockFields("execution").map((f) => row(f)).join("")}`);
-  const testPlan = section("test-plan", "Test plan",
-    `<div class="exec-phases">${tests.map(phasePill).join("")}</div>${plan.length ? `<div class="test-plan card card-pad">${plan.map((f) => `<div class="tp-row"><div class="hint">${esc(f.name)}</div><div class="prose">${fieldHtml(f, feature)}</div></div>`).join("")}</div>` : ""}${notes(...tests.map((c) => noteKeyFor(c, state.meta)))}`);
-  return requirements + discovery + execution + testPlan;
-}
-
-function notesCards(notes, ordered = false) {
-  let entries = Object.entries(notes ?? {});
-  if (ordered) {
-    const order = noteOrder(state.meta);
-    const rank = (k) => (order.includes(k) ? order.indexOf(k) : order.length);
-    entries = entries.sort((a, b) => rank(a[0]) - rank(b[0]));
-  }
-  const pills = (key) =>
-    ordered
-      ? state.meta.columns
-          .filter((c) => noteKeyFor(c, state.meta) === key)
-          .map((c) => `<span class="note-pill"><span class="hint">${esc(c.name)}</span> ${pill(c, statusOf(currentItem, c.id))}</span>`)
-          .join("")
-      : "";
-  return entries
-    .map(
-      ([key, text], i) => `<div class="note-card">
-        <header>${esc(noteName(key))}${pills(key)}<span class="spacer"></span>
-          <button class="btn btn-ghost" style="padding:0 6px;font-size:12px" data-copy="${i}">Copy</button></header>
-        <pre data-note="${i}">${linkify(text)}</pre></div>`,
-    )
-    .join("");
+function noteCard(key, text) {
+  return `<div class="note-card"><header>${esc(noteName(key))}<span class="spacer"></span>
+      <button class="btn btn-ghost" style="padding:0 6px;font-size:12px" data-copy>Copy</button></header>
+    <pre>${linkify(text)}</pre></div>`;
 }
 
 function editButton(key) {
@@ -1003,53 +864,51 @@ function editButton(key) {
     : `<button class="btn" data-action="settings">Sign in to edit</button>`;
 }
 
-let currentItem = null;
+function featureTags(feature) {
+  return `<span class="tag">${esc(feature.id)}</span>${feature.custom ? `<span class="tag">custom</span>` : ""}<span class="tag">${esc(scopeLabel(scopeOf(feature)))}</span>`;
+}
 
-function featureView({ entry, feature }) {
-  currentItem = feature;
-  const groups = columnGroups();
-  const statusHtml = groups
+function featureView({ file, groupId, feature }) {
+  const out = isOut(feature);
+  const platforms = columnGroups()
     .map(
       (g) => `<div class="status-cell ${g.columns.some((c) => c.id === state.focus) ? "focus" : ""}">
         <div class="sc-name">${esc(g.label)}</div>
         <div style="display:flex;gap:10px;flex-wrap:wrap">${g.columns
-          .map((c) => `<div style="text-align:center"><div class="hint">${esc(c.name)}</div>${pill(c, statusOf(feature, c.id))}</div>`)
-          .join("")}</div></div>`,
+          .map((c) => `<div style="text-align:center"><div class="hint">${esc(c.name)}</div>${out ? `<span class="muted">—</span>` : pill(statusOf(feature, c.id))}</div>`)
+          .join("")}</div>
+        ${g.columns.filter((c) => feature.notes?.[c.id]).map((c) => noteCard(c.id, feature.notes[c.id])).join("")}</div>`,
     )
     .join("");
-  const tags = `<span class="tag">${esc(feature.id)}</span>${feature.label && !isReq() ? `<span class="tag">${esc(feature.label)}</span>` : ""}`;
-  return `${drawerHead(entry, feature.name, tags)}
+  return `${drawerHead(groupId, feature.name, featureTags(feature))}
     <div class="drawer-body">
-      ${isReq() ? requirementBody(feature) : `<div class="field-label">Status</div>
-      <div class="status-grid">${statusHtml}</div>
-      ${feature.comment ? `<div class="field-label">Description / comment</div><div class="prose">${linkify(feature.comment)}</div>` : ""}
-      <div class="field-label">Notes & evidence</div>
-      ${notesCards(feature.notes) || `<div class="muted">No notes yet.</div>`}`}
+      ${feature.description ? `<div class="field-label">Description</div><div class="prose">${linkify(feature.description)}</div>` : ""}
+      <div class="field-label">Checkbox</div>
+      <div class="prose${feature.checkbox ? "" : " muted"}"${feature.checkbox ? ` title="${esc(feature.checkbox)}"` : ""}>${esc(feature.checkbox || checkboxLabel(feature.checkbox))}</div>
+      <div class="field-label">Scope</div>
+      <div class="prose">${esc(scopeLabel(scopeOf(feature)))}</div>
+      <div class="field-label">Status</div>
+      <div class="status-grid">${platforms}</div>
+      ${feature.notes?.qa ? `<div class="field-label">QA notes</div>${noteCard("qa", feature.notes.qa)}` : ""}
     </div>
     <div class="drawer-foot">
       ${editButton(feature.id)}
       <span class="spacer"></span>
-      <a class="btn btn-ghost app-only" href="https://github.com/${repo().name}/commits/${encodeURIComponent(repo().branch)}/${entry.path}" target="_blank" rel="noopener">History ↗</a>
-      <a class="btn btn-ghost app-only" href="${githubUrl("blob", entry.path)}" target="_blank" rel="noopener">YAML ↗</a>
+      <a class="btn btn-ghost app-only" href="https://github.com/${repo().name}/commits/${encodeURIComponent(repo().branch)}/${file.path}" target="_blank" rel="noopener">History ↗</a>
+      <a class="btn btn-ghost app-only" href="${githubUrl("blob", file.path)}" target="_blank" rel="noopener">YAML ↗</a>
     </div>`;
 }
 
-function componentView(entry) {
-  const doc = entry.doc;
-  return `${drawerHead(entry, doc.name, `<span class="tag">${esc(doc.id)}</span><span class="tag">${doc.features.length} ${countNoun(state.meta, doc.features.length)}</span>`)}
+function groupView({ file, group }) {
+  const all = featuresUnder(group.id);
+  return `${drawerHead(group.id, groupTitle(group), `<span class="tag">${esc(group.id)}</span><span class="tag">${all.length} feature(s)</span>`)}
     <div class="drawer-body">
       <div class="field-label">Description</div>
-      <div class="prose">${linkify(doc.description ?? "") || `<span class="muted">—</span>`}</div>
-      <div class="field-label">Notes</div>
-      ${notesCards(doc.notes) || `<div class="muted">No notes yet.</div>`}
+      <div class="prose">${linkify(group.description ?? "") || `<span class="muted">—</span>`}</div>
+      <div class="hint">Categories and sub-categories come from the upstream features.yaml.</div>
     </div>
-    <div class="drawer-foot">${editButton(doc.id)}<span class="spacer"></span>
-      <a class="btn btn-ghost app-only" href="${githubUrl("blob", entry.path)}" target="_blank" rel="noopener">YAML ↗</a></div>`;
-}
-
-function noteKeys() {
-  if (isReq()) return noteOrder(state.meta);
-  return [...state.meta.platforms.map((p) => p.id), ...(state.meta.note_keys ?? []).map((k) => k.id)];
+    <div class="drawer-foot"><span class="spacer"></span>
+      <a class="btn btn-ghost app-only" href="${githubUrl("blob", file.path)}" target="_blank" rel="noopener">YAML ↗</a></div>`;
 }
 
 function errorsHtml() {
@@ -1057,84 +916,65 @@ function errorsHtml() {
   return errors?.length ? `<div class="errors">Cannot save:<ul>${errors.map((e) => `<li>${esc(e)}</li>`).join("")}</ul></div>` : "";
 }
 
-function notesFields(notes) {
-  return noteKeys()
-    .map(
-      (key) => `<div class="form-row"><label>${esc(noteName(key))} notes</label>
-        <textarea data-field="notes.${key}" rows="${Math.min(14, Math.max(3, (notes?.[key] ?? "").split("\n").length + 1))}"
-          placeholder="Evidence, logs, Jira links…">${esc(notes?.[key] ?? "")}</textarea></div>`,
-    )
-    .join("");
-}
-
-const keptWhenExcluded = (fld) => fld.id === state.meta.exclude_when?.field || (!fld.block && fld.show !== undefined);
-
-function requirementFields(data) {
-  const gone = excluded(state.meta, data);
-  return (state.meta.fields ?? [])
-    .filter((f) => !gone || keptWhenExcluded(f))
-    .map((f) => {
-      const v = data.fields?.[f.id];
-      const attrs = `data-field="${esc(f.id)}" data-req-field`;
-      let control;
-      if (f.type === "enum") {
-        control = `<select ${attrs}><option value=""></option>${(f.values ?? []).map((o) => `<option value="${esc(o.id)}" ${o.id === v ? "selected" : ""}>${esc(o.label)}</option>`).join("")}</select>`;
-      } else if (f.type === "list") {
-        control = `<input ${attrs} data-list value="${esc(Array.isArray(v) ? v.join(", ") : "")}" placeholder="Comma-separated">`;
-      } else {
-        control = `<textarea ${attrs} rows="2">${esc(v ?? "")}</textarea>`;
-      }
-      return `<div class="form-row"><label>${esc(f.name)}</label>${control}</div>`;
-    })
-    .join("");
+function saveButtons() {
+  return `<button class="btn btn-primary" data-action="save" ${state.saving ? "disabled" : ""}>${state.saving ? "Saving…" : "Save"}</button>
+      <button class="btn" data-action="cancel-edit">Cancel</button>`;
 }
 
 function featureEditor() {
-  const { entry, data, isNew } = state.draft;
+  const { groupId, data } = state.draft;
   const seg = (column) => {
     const current = statusOf(data, column.id);
-    return `<div class="seg" data-column="${column.id}">${[...setOf(column), { id: "unset", label: "—" }]
-      .map((s) => `<button type="button" data-set-status="${esc(s.id)}" title="${esc(s.title ?? "Not set")}" class="${statusInfo(state.meta, column, s.id).cls} ${current === s.id ? "on" : ""}">${esc(s.label)}</button>`)
+    return `<div class="seg" data-column="${column.id}">${[...STATUSES, { id: "unset", label: "—", title: "Not set" }]
+      .map((s) => `<button type="button" data-set-status="${esc(s.id)}" title="${esc(s.title)}" class="${statusInfo(s.id).cls} ${current === s.id ? "on" : ""}">${esc(s.label)}</button>`)
       .join("")}</div>`;
   };
   const statusHtml = state.meta.columns
     .map((c) => `<div class="status-cell ${c.id === state.focus ? "focus" : ""}"><div class="sc-name">${esc(columnTitle(c))}</div>${seg(c)}</div>`)
     .join("");
-  const gone = isReq() && excluded(state.meta, data);
-  const idRow = isReq() && isNew ? `<div class="form-row"><label>ID *</label><input data-field-id value="${esc(data.id)}" placeholder="e.g. 5.01"></div>` : "";
-  return `${drawerHead(entry, isNew ? `New ${word(1)}` : `Edit ${data.id}`, `<span class="tag">${esc(data.id)}</span>`)}
+  const notes = noteKeysOf(state.meta)
+    .map(
+      (key) => `<div class="form-row"><label>${esc(noteName(key))} notes</label>
+        <textarea data-field="notes.${key}" rows="${Math.min(14, Math.max(2, (data.notes?.[key] ?? "").split("\n").length + 1))}"
+          placeholder="Evidence, logs, Jira links…">${esc(data.notes?.[key] ?? "")}</textarea></div>`,
+    )
+    .join("");
+  const custom = data.custom
+    ? `<div class="form-row"><label>Title *</label><input data-field="name" value="${esc(data.name)}"></div>
+      <div class="form-row"><label>Description</label><textarea data-field="description" rows="2">${esc(data.description ?? "")}</textarea></div>
+      <div class="form-row"><label>Checkbox manifest id</label><input data-field="checkbox" value="${esc(data.checkbox ?? "")}" placeholder="Empty = not supported"></div>`
+    : "";
+  return `${drawerHead(groupId, `Edit ${data.name}`, featureTags(data))}
     <div class="drawer-body">
       ${errorsHtml()}
-      ${idRow}<div class="form-row"><label>${cap(word(1))} name *</label><input data-field="name" value="${esc(data.name)}" placeholder="e.g. HDMI hot plug"></div>
-      ${isReq() ? "" : `<div class="form-row"><label>Short label</label><input data-field="label" value="${esc(data.label ?? "")}" placeholder="Optional short name"></div>`}
-      <div class="form-row"><label>Description / comment</label><textarea data-field="comment" rows="2">${esc(data.comment ?? "")}</textarea></div>
-      ${isReq() ? requirementFields(data) : ""}${gone ? `<div class="hint" data-excluded-hint>Out-of-Scope: the other fields are ignored (kept, not deleted) and come back if the scope changes.</div>` : `<div class="field-label">Status</div>
+      ${custom}
+      <div class="field-label">Scope</div>
+      <div class="seg" data-scope>${SCOPES.map((s) => `<button type="button" data-set-scope="${s.id}" class="${scopeOf(data) === s.id ? "on" : ""}">${esc(s.label)}</button>`).join("")}</div>
+      <div class="field-label">Status</div>
       <div class="status-grid">${statusHtml}</div>
       <div class="field-label">Notes & evidence</div>
-      ${notesFields(data.notes)}`}
-      <div class="hint">Saving commits directly to <code>${esc(repo().name)}@${esc(repo().branch)}</code>. ${(state.meta.jira_projects ?? []).length ? `Jira keys like ${esc(state.meta.jira_projects[0])}-123 are linked automatically.` : ""}</div>
+      ${notes}
+      <div class="hint">Saving commits directly to <code>${esc(repo().name)}@${esc(repo().branch)}</code>.</div>
     </div>
-    <div class="drawer-foot">
-      <button class="btn btn-primary" data-action="save" ${state.saving ? "disabled" : ""}>${state.saving ? "Saving…" : "Save"}</button>
-      <button class="btn" data-action="cancel-edit">Cancel</button>
-      <span class="spacer"></span>
-      ${isNew ? "" : `<button class="btn btn-danger" data-action="delete">Delete ${word(1)}</button>`}
-    </div>`;
+    <div class="drawer-foot">${saveButtons()}</div>`;
 }
 
-function componentEditor() {
-  const { entry, data } = state.draft;
-  return `${drawerHead(entry, `Edit ${data.id}`, `<span class="tag">${esc(data.id)}</span>`)}
+function addEditor() {
+  const { groupId, data } = state.draft;
+  const options = [...state.groups.values()]
+    .map(({ group, parentId }) => `<option value="${esc(group.id)}" ${group.id === groupId ? "selected" : ""}>${parentId ? "  " : ""}${esc(groupTitle(group))}</option>`)
+    .join("");
+  return `${drawerHead(groupId, "New feature")}
     <div class="drawer-body">
       ${errorsHtml()}
-      <div class="form-row"><label>Component name *</label><input data-field="name" value="${esc(data.name)}"></div>
-      <div class="form-row"><label>Description</label><textarea data-field="description" rows="3">${esc(data.description ?? "")}</textarea></div>
-      ${notesFields(data.notes)}
+      <div class="form-row"><label>Group *</label><select data-field="group">${options}</select></div>
+      <div class="form-row"><label>Title *</label><input data-field="name" value="${esc(data.name)}"></div>
+      <div class="form-row"><label>ID *</label><input data-field="id" value="${esc(data.id)}" placeholder="lowercase-with-dashes"></div>
+      <div class="form-row"><label>Description</label><textarea data-field="description" rows="2">${esc(data.description)}</textarea></div>
+      <div class="form-row"><label>Checkbox manifest id</label><input data-field="checkbox" value="${esc(data.checkbox)}" placeholder="Empty = not supported"></div>
+      <div class="hint">New categories belong in the upstream features.yaml.</div>
     </div>
-    <div class="drawer-foot">
-      <button class="btn btn-primary" data-action="save" ${state.saving ? "disabled" : ""}>${state.saving ? "Saving…" : "Save"}</button>
-      <button class="btn" data-action="cancel-edit">Cancel</button>
-    </div>`;
+    <div class="drawer-foot">${saveButtons()}</div>`;
 }
 
 function startEdit(key) {
@@ -1143,106 +983,78 @@ function startEdit(key) {
     toast("Wait until the current save finishes, then edit", "error");
     return;
   }
-  const comp = componentEntry(key);
-  if (comp) {
-    const { features, ...header } = comp.doc;
-    state.draft = { key, kind: "component", entry: comp, data: clone(header) };
-  } else {
-    const hit = state.index.get(key);
-    state.draft = { key, kind: "feature", entry: hit.entry, data: clone(hit.feature) };
-  }
+  const hit = state.index.get(key);
+  if (!hit) return;
+  state.draft = { key, kind: "feature", groupId: hit.groupId, file: hit.file, data: clone(hit.feature) };
   renderDrawer(key);
 }
 
-async function saveDraft({ remove = false } = {}) {
+async function saveDraft() {
   const draft = state.draft;
-  const { entry, data, kind, isNew } = draft;
-  if (kind === "feature" && isReq()) {
+  const { data, kind } = draft;
+  if (kind === "new") {
     data.id = String(data.id ?? "").trim();
-    if (isNew) {
-      const taken = state.index.has(data.id) || state.components.some((c) => c.doc.id === data.id);
-      if (!data.id || taken) {
-        draft.errors = [!data.id ? "ID is required" : `${data.id} already exists`];
-        renderDrawer(draft.key);
-        return;
-      }
+    const errors = [];
+    if (!String(data.name).trim()) errors.push("Title is required");
+    if (!data.id) errors.push("ID is required (the title gives no usable id; type one)");
+    else if (state.index.has(data.id)) errors.push(`id "${data.id}" already exists`);
+    if (errors.length) {
+      draft.errors = errors;
+      renderDrawer(draft.key);
+      return;
     }
   }
   state.saving = true;
   draft.errors = null;
   renderDrawer(draft.key);
   try {
-    let commitInfo;
-    let savedId = data.id;
-    if (kind === "component") {
-      const original = (({ features, ...h }) => h)(entry.base);
-      commitInfo = await commit(
-        entry,
+    let info;
+    if (kind === "new") {
+      const file = state.groups.get(draft.groupId).file;
+      const taken = new Set([...state.index].filter(([, x]) => x.file !== file).map(([id]) => id));
+      const fields = { id: data.id, name: data.name, description: data.description || undefined, checkbox: data.checkbox || undefined };
+      info = await commit(file, (doc) => addFeature(doc, draft.groupId, fields, taken), `feature-table: add ${data.id} ${data.name}`);
+    } else {
+      const original = findFeature(draft.file.base, data.id)?.feature;
+      info = await commit(
+        draft.file,
         (doc, rebased) => {
-          const { features, ...remoteHeader } = doc;
-          if (rebased && JSON.stringify(normalizeComponent({ ...remoteHeader, features: [] }, state.meta)) !== JSON.stringify(normalizeComponent({ ...original, features: [] }, state.meta))) {
-            throw new ConflictError("Someone else changed this component's info.");
-          }
-          return { ...data, features };
+          const hit = findFeature(doc, data.id);
+          if (!hit) throw new ConflictError(`${data.id} was removed by someone else.`);
+          if (rebased && !sameFeature(hit.feature, original, state.meta)) throw new ConflictError(`Someone else changed ${data.id} meanwhile.`);
+          hit.group.features[hit.group.features.indexOf(hit.feature)] = data;
+          return doc;
         },
         `feature-table: update ${data.id} ${data.name}`,
-      );
-    } else if (isNew) {
-      commitInfo = await commit(
-        entry,
-        (doc) => {
-          const clash = doc.features.some((f) => f.id === data.id);
-          if (clash && isReq()) throw new ConflictError(`${data.id} was added by someone else.`);
-          savedId = clash ? nextFeatureId(doc) : data.id;
-          doc.features.push({ ...data, id: savedId });
-          return doc;
-        },
-        `feature-table: add ${data.id} ${data.name}`,
-      );
-    } else {
-      const original = entry.base.features.find((f) => f.id === data.id);
-      commitInfo = await commit(
-        entry,
-        (doc, rebased) => {
-          const index = doc.features.findIndex((f) => f.id === data.id);
-          if (index < 0) throw new ConflictError(`${data.id} was removed by someone else.`);
-          if (rebased && !sameFeature(doc.features[index], original, state.meta)) throw new ConflictError(`Someone else changed ${data.id} meanwhile.`);
-          if (remove) doc.features.splice(index, 1);
-          else doc.features[index] = data;
-          return doc;
-        },
-        `feature-table: ${remove ? "delete" : "update"} ${data.id} ${data.name}`,
       );
     }
     state.saving = false;
     state.draft = null;
-    toast(`Saved · <a href="${esc(commitInfo.html_url)}" target="_blank" rel="noopener">${esc(commitInfo.sha.slice(0, 7))}</a>`);
-    const next = remove ? null : kind === "component" ? data.id : savedId;
-    if (location.hash === hrefWith({ open: next })) render();
-    else location.hash = hrefWith({ open: next });
+    toast(`Saved · <a href="${esc(info.html_url)}" target="_blank" rel="noopener">${esc(info.sha.slice(0, 7))}</a>`);
+    if (location.hash === hrefWith({ open: data.id })) render();
+    else location.hash = hrefWith({ open: data.id });
   } catch (e) {
     state.saving = false;
-    if (e instanceof ConflictError) {
-      draft.errors = [`${e.message} Your edit was not saved. Copy your changes, reload, and try again.`];
-    } else {
-      draft.errors = e.errors ?? [e.message];
-    }
+    draft.errors = e instanceof ConflictError ? [`${e.message} Your edit was not saved. Copy your changes, reload, and try again.`] : (e.errors ?? [e.message]);
     renderDrawer(draft.key);
   }
 }
 
-// ---------------------------------------------------------------- batch status change
+// ---------------------------------------------------------------- batch change
 
-const batchValues = (column) => [...setOf(column).map((s) => s.id), "unset"];
+const BATCH_SCOPE = "scope";
+const batchValues = (target) => (target === BATCH_SCOPE ? SCOPES.map((s) => s.id) : [...STATUSES.map((s) => s.id), "unset"]);
+const batchValueLabel = (target, v) => (target === BATCH_SCOPE ? scopeLabel(v) : statusLabel(v));
+const batchTargetTitle = (target) => (target === BATCH_SCOPE ? "Scope" : columnTitle(columnOf(target)));
 
 function localDate() {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-function batchColumn() {
-  const id = state.batch.column && state.meta.columns.some((c) => c.id === state.batch.column) ? state.batch.column : state.focus;
-  return state.meta.columns.find((c) => c.id === id);
+function batchTarget() {
+  const t = state.batch.column;
+  return t === BATCH_SCOPE || state.meta.columns.some((c) => c.id === t) ? t : state.focus;
 }
 
 function renderBatchBar() {
@@ -1255,82 +1067,70 @@ function renderBatchBar() {
     bar = Object.assign(document.createElement("div"), { id: "batch-bar", className: "batch-bar" });
     document.body.append(bar);
   }
-  const column = batchColumn();
+  const target = batchTarget();
   const value = state.batch.value;
-  const batchNoteKey = noteKeyFor(column, state.meta);
   bar.innerHTML = `
     <strong class="batch-count">${state.selection.size} selected</strong>
-    <label class="batch-field">Set <select id="batch-column">${state.meta.columns
-      .map((c) => `<option value="${c.id}" ${c.id === column.id ? "selected" : ""}>${esc(columnTitle(c))}</option>`)
+    <label class="batch-field">Set <select id="batch-column"><option value="${BATCH_SCOPE}" ${target === BATCH_SCOPE ? "selected" : ""}>Scope</option>${state.meta.columns
+      .map((c) => `<option value="${c.id}" ${c.id === target ? "selected" : ""}>${esc(columnTitle(c))}</option>`)
       .join("")}</select></label>
-    <span class="seg">${batchValues(column).map(
-      (v) => `<button type="button" data-batch-value="${esc(v)}" class="${statusInfo(state.meta, column, v).cls} ${v === value ? "on" : ""}" title="${esc(statusTitle(column, v))}">${esc(statusLabel(column, v))}</button>`,
+    <span class="seg">${batchValues(target).map(
+      (v) => `<button type="button" data-batch-value="${esc(v)}" class="${target === BATCH_SCOPE ? "" : statusInfo(v).cls} ${v === value ? "on" : ""}">${esc(batchValueLabel(target, v))}</button>`,
     ).join("")}</span>
-    ${batchNoteKey ? `<textarea id="batch-note" rows="1" placeholder="Meeting note (optional) — added to the notes of every changed item">${esc(state.batch.note)}</textarea>` : ""}
+    <textarea id="batch-note" rows="1" placeholder="Meeting note (optional) — added to the notes of every changed feature">${esc(state.batch.note)}</textarea>
     <button class="btn" data-action="batch-clear">Cancel</button>
     <button class="btn btn-primary" data-action="batch-apply" ${value ? "" : "disabled"}>Apply &amp; save</button>`;
 }
 
-/** What the batch would do on the loaded data: per component file, and overall. */
+/** What the batch would do on the loaded data: per category file, and overall. */
 function batchPreview() {
-  const column = batchColumn();
+  const target = batchTarget();
   const value = state.batch.value;
-  const noteKey = noteKeyFor(column, state.meta);
-  const options = { noteKey, note: noteKey ? state.batch.note : "", date: localDate(), columnName: column.name, set: setOf(column), applies: (f) => !excluded(state.meta, f) };
+  const options = { note: state.batch.note, date: localDate(), targetName: batchTargetTitle(target) };
   const ids = [...state.selection];
   const missing = ids.filter((id) => !state.index.has(id));
   const files = [];
-  for (const entry of state.components) {
-    const mine = ids.filter((id) => state.index.get(id)?.entry === entry);
+  for (const file of state.files) {
+    const mine = ids.filter((id) => state.index.get(id)?.file === file);
     if (!mine.length) continue;
-    const result = applyBatch(entry.doc, mine, column.id, value, { ...options, own: new Set(mine) });
-    files.push({ entry, ids: mine, ...result });
+    files.push({ file, ids: mine, ...applyBatch(file.doc, mine, target, value, { ...options, own: new Set(mine) }) });
   }
-  const changed = files.flatMap((f) => f.changed);
-  const skipped = files.flatMap((f) => f.skipped);
-  const notApplicable = files.flatMap((f) => f.notApplicable);
-  return { column, value, options, files, changed, skipped, notApplicable, missing };
-}
-
-function batchItemList(p) {
-  const rows = (ids, label) => ids.map((id) => {
-    const hit = state.index.get(id);
-    const old = statusOf(hit.feature, p.column.id);
-    return `<li><code>${esc(id)}</code> ${esc(hit.feature.name)}: ${label ? esc(label) : `${esc(statusLabel(p.column, old))} → ${esc(statusLabel(p.column, p.value))}`}</li>`;
-  }).join("");
-  const skippedLabel = `already ${p.value === "unset" ? "not set" : statusLabel(p.column, p.value)}`;
-  return `<details class="batch-items"><summary>Show the ${p.changed.length + p.skipped.length} selected item(s)</summary>
-    <ul>${rows(p.changed)}${rows(p.skipped, skippedLabel)}</ul></details>`;
+  return {
+    target,
+    value,
+    options,
+    files,
+    changed: files.flatMap((f) => f.changed),
+    skipped: files.flatMap((f) => f.skipped),
+    notApplicable: files.flatMap((f) => f.notApplicable),
+    missing,
+  };
 }
 
 function openBatchConfirm() {
   if (state.draft) {
-    // Saving the open draft afterwards would overwrite the batch result with its stale copy.
-    toast("Save or cancel the item you are editing first, then apply the batch", "error");
+    toast("Save or cancel the feature you are editing first, then apply the batch", "error");
     return;
   }
   const p = batchPreview();
+  const valueLabel = batchValueLabel(p.target, p.value);
   if (!p.changed.length) {
-    const already = p.value === "unset" ? "not set" : statusLabel(p.column, p.value);
-    const gone = p.missing.length ? `; not found: ${esc(p.missing.join(", "))}` : "";
     const out = p.notApplicable.length ? `; ${p.notApplicable.length} out-of-scope` : "";
-    toast(`Nothing to change — ${p.skipped.length} selected item(s) already ${esc(already)}${out}${gone}`);
+    const gone = p.missing.length ? `; not found: ${esc(p.missing.join(", "))}` : "";
+    toast(`Nothing to change — ${p.skipped.length} selected feature(s) already ${esc(valueLabel)}${out}${gone}`);
     return;
   }
   const dialog = $("#dialog");
   const touched = p.files.filter((f) => f.changed.length);
-  const sample = p.options.note.trim() ? `<div class="hint" style="margin-top:8px">Note added to each changed item:<br><code>${esc(`${p.options.date} · ${p.column.name}: … → ${statusLabel(p.column, p.value)} — ${p.options.note.trim()}`)}</code></div>` : "";
   dialog.innerHTML = `<form method="dialog" id="batch-confirm">
     <div class="dlg-head"><h2>Apply batch change</h2></div>
     <div class="dlg-body">
-      <p style="margin-top:0">Set <strong>${esc(columnTitle(p.column))}</strong> to ${pill(p.column, p.value)} on <strong>${p.changed.length}</strong> item(s).</p>
+      <p style="margin-top:0">Set <strong>${esc(batchTargetTitle(p.target))}</strong> to <strong>${esc(valueLabel)}</strong> on <strong>${p.changed.length}</strong> feature(s).</p>
       <ul class="hint">
-        ${p.skipped.length ? `<li>${p.skipped.length} already ${esc(statusLabel(p.column, p.value))} — skipped</li>` : ""}
-        ${p.notApplicable.length ? `<li>skipped ${p.notApplicable.length} out-of-scope</li>` : ""}${p.missing.length ? `<li>Not found (removed?): ${esc(p.missing.join(", "))}</li>` : ""}
-        <li>One commit touching ${touched.length} file(s): ${touched.map((f) => esc(`${f.entry.doc.id} ${f.entry.doc.name}`)).join(", ")}</li>
+        ${p.skipped.length ? `<li>${p.skipped.length} already ${esc(valueLabel)} — skipped</li>` : ""}
+        ${p.notApplicable.length ? `<li>skipped ${p.notApplicable.length} out-of-scope</li>` : ""}${p.missing.length ? `<li>Not found: ${esc(p.missing.join(", "))}</li>` : ""}
+        <li>One commit touching ${touched.length} file(s): ${touched.map((f) => esc(groupTitle(f.file.doc))).join(", ")}</li>
       </ul>
-      ${batchItemList(p)}
-      ${sample}
       <div class="errors" id="batch-error" hidden></div>
     </div>
     <div class="dlg-foot">
@@ -1339,11 +1139,9 @@ function openBatchConfirm() {
     </div></form>`;
   dialog.showModal();
   let saving = false;
-  // While saving, Esc and Back must not close the dialog, or the outcome would never be shown.
   dialog.oncancel = (event) => {
     if (saving) event.preventDefault();
   };
-  // Drop the form once the dialog closes so a stale batch can never be submitted later.
   dialog.onclose = () => {
     dialog.onclose = null;
     if ($("#batch-confirm")) dialog.innerHTML = "";
@@ -1353,15 +1151,12 @@ function openBatchConfirm() {
     event.preventDefault();
     const button = event.submitter;
     const back = $('#batch-confirm button[value="cancel"]');
-    saving = true;
-    state.saving = true;
-    button.disabled = true;
-    back.disabled = true;
+    saving = state.saving = true;
+    button.disabled = back.disabled = true;
     button.textContent = "Saving…";
     try {
       const info = await saveBatch(p);
-      saving = false;
-      state.saving = false;
+      saving = state.saving = false;
       dialog.oncancel = null;
       dialog.close();
       state.selection.clear();
@@ -1369,13 +1164,11 @@ function openBatchConfirm() {
       toast(`Saved ${p.changed.length} change(s) · <a href="${esc(info.html_url)}" target="_blank" rel="noopener">${esc(info.sha.slice(0, 7))}</a>`);
       render();
     } catch (e) {
-      saving = false;
-      state.saving = false;
+      saving = state.saving = false;
       const box = $("#batch-error");
       box.hidden = false;
       box.textContent = e instanceof ConflictError ? `${e.message} Nothing was saved — reload and try again.` : (e.errors ?? [e.message]).join("; ");
-      button.disabled = false;
-      back.disabled = false;
+      button.disabled = back.disabled = false;
       button.textContent = `Save ${p.changed.length} change(s)`;
     }
   });
@@ -1383,21 +1176,20 @@ function openBatchConfirm() {
 
 /** One commit for the whole batch; each file is re-applied on its latest copy. */
 async function saveBatch(p) {
-  const touched = p.files.filter((f) => f.changed.length);
-  const changes = touched.map(({ entry, ids }) => ({
-    entry,
-    apply: (latest) => {
-      const conflicts = ids.filter((id) => {
-        const loaded = entry.base.features.find((f) => f.id === id);
-        const now = latest.features.find((f) => f.id === id);
-        return !now || !sameFeature(now, loaded, state.meta);
-      });
-      if (conflicts.length) throw new ConflictError(`Changed or removed by someone else meanwhile: ${conflicts.join(", ")}.`);
-      return applyBatch(latest, ids, p.column.id, p.value, { ...p.options, own: new Set(ids) }).doc;
-    },
-  }));
-  const message = batchCommitMessage(columnTitle(p.column), p.value, p.changed.length, { set: p.options.set, nouns: [noun(state.meta, 1), noun(state.meta, 2)] });
-  return commitFiles(changes, message);
+  const changes = p.files
+    .filter((f) => f.changed.length)
+    .map(({ file, ids }) => ({
+      file,
+      apply: (latest) => {
+        const conflicts = ids.filter((id) => {
+          const now = findFeature(latest, id)?.feature;
+          return !now || !sameFeature(now, findFeature(file.base, id)?.feature, state.meta);
+        });
+        if (conflicts.length) throw new ConflictError(`Changed or removed by someone else meanwhile: ${conflicts.join(", ")}.`);
+        return applyBatch(latest, ids, p.target, p.value, { ...p.options, own: new Set(ids) }).doc;
+      },
+    }));
+  return commitFiles(changes, batchCommitMessage(batchTargetTitle(p.target), batchValueLabel(p.target, p.value), p.changed.length));
 }
 
 // ---------------------------------------------------------------- settings dialog
@@ -1565,7 +1357,7 @@ async function exportHtml() {
       generated: new Date().toISOString(),
       version: state.version,
       meta: state.meta,
-      components: state.components.map(({ path, doc }) => ({ path, doc })),
+      files: state.files.map(({ path, doc }) => ({ path, doc })),
     };
     const json = JSON.stringify(payload).replace(/</g, "\\u003c");
     const title = `${state.meta.title}${state.version ? ` ${state.version.name}` : ""}`;
@@ -1598,27 +1390,27 @@ async function exportHtml() {
 
 function exportCsv() {
   const cell = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-  const keys = noteKeys();
-  const extra = isReq() ? (state.meta.fields ?? []) : [];
-  const header = ["ID", "Section", "Component", cap(word(1)), ...(isReq() ? [] : ["Label"]), "Comment", ...extra.map((f) => f.name), ...state.meta.columns.map(columnTitle), ...keys.map((k) => `${noteName(k)} notes`)];
+  const header = ["Section", "Category", "Sub-category", "ID", "Title", "Scope", ...state.meta.columns.map(columnTitle), "Checkbox"];
   const lines = [header.map(cell).join(",")];
-  for (const entry of state.components) {
-    for (const f of entry.doc.features) {
-      lines.push(
-        [
-          f.id,
-          sectionOf(entry.doc.id)?.name,
-          entry.doc.name,
-          f.name,
-          ...(isReq() ? [] : [f.label]),
-          f.comment,
-          ...extra.map((fld) => (isExcluded(f) && !keptWhenExcluded(fld) ? "" : fieldValue(fld, f))),
-          ...state.meta.columns.map((c) => (!isExcluded(f) && f.status?.[c.id] ? statusLabel(c, f.status[c.id]) : "")),
-          ...keys.map((k) => (isExcluded(f) ? "" : f.notes?.[k])),
-        ]
-          .map(cell)
-          .join(","),
-      );
+  for (const file of state.files) {
+    const section = sectionOf(file.doc.id);
+    for (const { group, parentId } of [{ group: file.doc, parentId: null }, ...childrenOf(file.doc).map((c) => ({ group: c, parentId: file.doc.id }))]) {
+      for (const f of group.features ?? []) {
+        lines.push(
+          [
+            section ? sectionTitle(section) : "",
+            groupTitle(file.doc),
+            parentId ? groupTitle(group) : "",
+            f.id,
+            f.name,
+            scopeLabel(scopeOf(f)),
+            ...state.meta.columns.map((c) => (f.status?.[c.id] ? statusLabel(f.status[c.id]) : "")),
+            f.checkbox ?? "",
+          ]
+            .map(cell)
+            .join(","),
+        );
+      }
     }
   }
   const blob = new Blob([`\ufeff${lines.join("\r\n")}`], { type: "text/csv" });
@@ -1679,15 +1471,11 @@ document.addEventListener("click", (event) => {
   if (action === "export-html") return exportHtml();
   if (action === "edit") return startEdit(target.closest("[data-key]").dataset.key);
   if (action === "save") return saveDraft();
-  if (action === "delete") {
-    if (confirm(`Delete ${state.draft.data.id} “${state.draft.data.name}”? This commits immediately.`)) saveDraft({ remove: true });
-    return;
-  }
   if (action === "cancel-edit") {
     if (state.draft?.dirty && !confirm("Discard unsaved changes?")) return;
-    const { key, isNew } = state.draft;
+    const { key, kind } = state.draft;
     state.draft = null;
-    if (isNew) location.hash = hrefWith({ open: null });
+    if (kind === "new") location.hash = hrefWith({ open: null });
     else renderDrawer(key);
     return;
   }
@@ -1695,26 +1483,29 @@ document.addEventListener("click", (event) => {
   const focus = target.closest("[data-focus]");
   if (focus) return setFocus(focus.dataset.focus);
 
-  const fieldFilter = target.closest("[data-field-filter]");
-  if (fieldFilter) {
-    location.hash = hrefWith({ [fieldFilter.dataset.fieldFilter]: fieldFilter.dataset.value });
-    return;
-  }
-
-  const statusFilter = target.closest("[data-status-filter]");
-  if (statusFilter) {
-    state.filter.status = statusFilter.dataset.statusFilter;
-    if (route().parts[0] === "search") location.hash = hrefWith({ status: state.filter.status });
-    else renderList();
+  const filter = target.closest("[data-filter]");
+  if (filter) {
+    location.hash = hrefWith({ [filter.dataset.filter]: filter.dataset.value });
     return;
   }
 
   const setStatus = target.closest("[data-set-status]");
   if (setStatus && state.draft) {
     const column = setStatus.closest("[data-column]").dataset.column;
-    state.draft.data.status = { ...state.draft.data.status, [column]: setStatus.dataset.setStatus === "unset" ? undefined : setStatus.dataset.setStatus };
+    const status = { ...state.draft.data.status };
+    if (setStatus.dataset.setStatus === "unset") delete status[column];
+    else status[column] = setStatus.dataset.setStatus;
+    state.draft.data.status = status;
     state.draft.dirty = true;
     for (const button of setStatus.parentElement.children) button.classList.toggle("on", button === setStatus);
+    return;
+  }
+  const setScope = target.closest("[data-set-scope]");
+  if (setScope && state.draft) {
+    if (setScope.dataset.setScope === "in-scope") delete state.draft.data.scope;
+    else state.draft.data.scope = setScope.dataset.setScope;
+    state.draft.dirty = true;
+    for (const button of setScope.parentElement.children) button.classList.toggle("on", button === setScope);
     return;
   }
 
@@ -1729,27 +1520,27 @@ document.addEventListener("click", (event) => {
   if (row && !target.closest("a") && !target.closest("td.sel")) location.hash = hrefWith({ open: row.dataset.open });
 });
 
-function onDraftInput(event) {
+function onInput(event) {
   const field = event.target.dataset?.field;
   if (field && state.draft) {
     const value = event.target.value;
-    if (event.target.dataset.reqField !== undefined) {
-      const fields = { ...state.draft.data.fields };
-      const parsed = event.target.dataset.list !== undefined ? value.split(",").map((x) => x.trim()).filter(Boolean) : value;
-      if (parsed === "" || (Array.isArray(parsed) && !parsed.length)) delete fields[field];
-      else fields[field] = parsed;
-      state.draft.data.fields = fields;
-      state.draft.dirty = true;
-      if (event.target.tagName === "SELECT") renderDrawer(state.draft.key);
-      return;
+    const data = state.draft.data;
+    if (field.startsWith("notes.")) {
+      const notes = { ...data.notes, [field.slice(6)]: value };
+      if (!value) delete notes[field.slice(6)];
+      data.notes = notes;
+    } else if (field === "group") state.draft.groupId = value;
+    else {
+      data[field] = value;
+      if (state.draft.kind === "new") {
+        if (field === "id") state.draft.idEdited = Boolean(value);
+        if (field === "name" && !state.draft.idEdited) {
+          data.id = slugify(value);
+          const idInput = $('#drawer [data-field="id"]');
+          if (idInput) idInput.value = data.id;
+        }
+      }
     }
-    if (field.startsWith("notes.")) state.draft.data.notes = { ...state.draft.data.notes, [field.slice(6)]: value };
-    else state.draft.data[field] = value;
-    state.draft.dirty = true;
-    return;
-  }
-  if (event.target.dataset?.fieldId !== undefined && state.draft) {
-    state.draft.data.id = event.target.value;
     state.draft.dirty = true;
     return;
   }
@@ -1763,25 +1554,22 @@ function onDraftInput(event) {
   }
   if (event.target.id === "global-search") {
     const q = event.target.value;
-    const hash = q ? `#/search?q=${encodeURIComponent(q)}` : "#/";
+    const kept = keepQuery();
+    const hash = q ? `#/search?q=${encodeURIComponent(q)}${kept ? `&${kept}` : ""}` : "#/";
     history.replaceState(null, "", hash);
-    state.filter.status = "";
     render();
   }
 }
-document.addEventListener("input", onDraftInput);
-
+document.addEventListener("input", onInput);
 document.addEventListener("change", (event) => {
-  if (event.target.tagName === "SELECT" && event.target.dataset.reqField !== undefined && state.draft) onDraftInput(event);
-});
-$("#focus-column").addEventListener("change", (event) => setFocus(event.target.value));
-document.addEventListener("change", (event) => {
+  if (event.target.tagName === "SELECT" && event.target.dataset.field === "group") onInput(event);
   if (event.target.id === "batch-column") {
     state.batch.column = event.target.value;
-    if (!batchValues(batchColumn()).includes(state.batch.value)) state.batch.value = null;
+    if (!batchValues(batchTarget()).includes(state.batch.value)) state.batch.value = null;
     renderBatchBar();
   }
 });
+$("#focus-column").addEventListener("change", (event) => setFocus(event.target.value));
 $("#version-select").addEventListener("change", (event) => switchVersion(event.target.value));
 
 function setFocus(column) {
@@ -1802,7 +1590,7 @@ let lastPath = null;
 window.addEventListener("hashchange", () => {
   const path = route().parts.join("/");
   if (path !== lastPath) {
-    if (!path.startsWith("search")) state.filter = { status: "", text: "" };
+    state.filter = { text: "" };
     lastPath = path;
   }
   render();

@@ -19,7 +19,25 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const TESTS = resolve(HERE, "..");
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".json": "application/json" };
 
-const SUITES = { feature: { golden: "golden/dom", module: "./feature.e2e.mjs" } };
+const SUITES = {
+  feature: {
+    golden: "golden/dom",
+    module: "./feature.e2e.mjs",
+    features: "fixtures/catalog.yaml",
+    project: "fixtures/project.yaml",
+    sets: [
+      "boot-to-shell.status.board-a-ea=done",
+      "boot-to-shell.status.board-a-fc=done",
+      "boot-to-shell.status.board-a-ga=done",
+      "boot-to-shell.status.board-b-ea=in-progress",
+      "hardware-watchdog.status.board-a-ea=no",
+      "hardware-watchdog.notes.board-a-ea=see PROJ-12",
+      "hardware-watchdog.notes.qa=checked",
+      "touchpad.scope=out-of-scope",
+      "touchpad.status.board-a-ea=done",
+    ],
+  },
+};
 
 const args = process.argv.slice(2);
 const update = args.includes("--update");
@@ -43,7 +61,7 @@ const work = mkdtempSync(join(tmpdir(), "feature-browser-"));
 let page, server;
 let failed = false;
 try {
-  const out = execFileSync("python3", [join(TESTS, "golden_tool.py"), "--csv", join(TESTS, suite.csv), "--mapping", join(TESTS, suite.mapping), "--site-out", join(work, "repo")], { encoding: "utf8" });
+  const out = execFileSync("python3", [join(TESTS, "golden_tool.py"), "--features", join(TESTS, suite.features), "--project", join(TESTS, suite.project), "--site-out", join(work, "repo"), ...suite.sets.flatMap((s) => ["--set", s])], { encoding: "utf8" });
   const dist = out.trim().split("\n").at(-1);
   // Maintenance hook: FEATURE_WEB_OVERRIDE=<dir> replaces the built site's web files (used to generate goldens from older assets).
   if (process.env.FEATURE_WEB_OVERRIDE) {
