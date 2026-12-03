@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""Install the feature-table site (web UI, tools, CI workflow) into a git repo.
+
+    python3 scaffold.py <repo> --deploy-branch <branch> --project <project.yaml> [--force]
+
+Copies the bundled assets into <repo>/feature-table/ and the GitHub Actions
+workflow into <repo>/.github/workflows/feature-site.yml, with the deploy
+branch filled in. Refuses to
+overwrite an existing feature-table/ (or workflow) unless --force is given.
+"""
+
+import argparse
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+SKILL = Path(__file__).resolve().parent.parent
+ASSETS = SKILL / "assets"
+
+
+def default_branch(repo):
+    """The remote's default branch (origin/HEAD), or None when it cannot be determined."""
+    for args in (
+        ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
+        ["remote", "show", "origin"],
+    ):
+        out = subprocess.run(
+            ["git", "-C", str(repo), *args], check=False, capture_output=True, text=True
+        )
+        if out.returncode:
+            continue
+        if args[0] == "symbolic-ref":
+            return out.stdout.strip().removeprefix("origin/")
+        for line in out.stdout.splitlines():
+            if "HEAD branch:" in line:
+                return line.split(":", 1)[1].strip()
+    return None
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument("repo", type=Path)
+    parser.add_argument(
+        "--deploy-branch",
+        required=True,
+        help="branch the site is built and deployed from",
+    )
+    parser.add_argument(
+        "--project",
+        type=Path,
+        help="project settings; saved as tools/project.yaml",
+    )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="overwrite an existing installation (keeps data/)",
+    )
+    args = parser.parse_args()
+
+    repo = args.repo.resolve()
+    if not (repo / ".git").exists():
+        sys.exit(f"error: {repo} is not a git repository")
+    default = default_branch(repo)
+    if default is None:
+        print(
+            "warning: could not determine the remote default branch; only main/master are blocked",
+            file=sys.stderr,
+        )
+    protected = {"main", "master", default} - {None}
+    if args.deploy_branch in protected:
+        sys.exit(
+            f"error: refusing to deploy from {args.deploy_branch!r} (main, master and the default branch "
+            "are not allowed); use a dedicated branch such as feature-table-<project>"
+        )
+    target = repo / "feature-table"
+    workflow = repo / ".github" / "workflows" / "feature-site.yml"
+    existing = [p for p in (target / "web", target / "tools", workflow) if p.exists()]
+    if existing and not args.force:
+        sys.exit(
+            "error: already installed ("
+            + ", ".join(str(p.relative_to(repo)) for p in existing)
+            + "); use --force"
+        )
+
+    target.mkdir(parents=True, exist_ok=True)
+    # Without --project, a reinstall keeps the project file saved by the last install.
+    saved_project = target / "tools" / "project.yaml"
+    kept_project = (
+        saved_project.read_bytes()
+        if not args.project and saved_project.exists()
+        else None
+    )
+    for name in ("web", "tools"):
+        shutil.rmtree(target / name, ignore_errors=True)
+        shutil.copytree(ASSETS / name, target / name)
+    if args.project:
+        shutil.copy2(args.project, saved_project)
+    elif kept_project is not None:
+        saved_project.write_bytes(kept_project)
+    shutil.copy2(ASSETS / "package.json", target / "package.json")
+    if not (target / "README.md").exists() or args.force:
+        shutil.copy2(ASSETS / "README.md", target / "README.md")
+
+    workflow.parent.mkdir(parents=True, exist_ok=True)
+    text = (ASSETS / "feature-site.workflow.yml").read_text(encoding="utf-8")
+    workflow.write_text(
+        text.replace("__DEPLOY_BRANCH__", args.deploy_branch), encoding="utf-8"
+    )
+
+    gitignore = repo / ".gitignore"
+    line = "feature-table/dist/"
+    current = gitignore.read_text(encoding="utf-8") if gitignore.exists() else ""
+    if line not in current.splitlines():
+        sep = "" if not current or current.endswith("\n") else "\n"
+        gitignore.write_text(
+            f"{current}{sep}\n# Feature table build output\n{line}\n", encoding="utf-8"
+        )
+
+    print(f"installed feature-table into {target}")
+    print(f"workflow: {workflow.relative_to(repo)} (deploys {args.deploy_branch})")
+
+
+if __name__ == "__main__":
+    main()
