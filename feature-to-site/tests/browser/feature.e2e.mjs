@@ -20,6 +20,9 @@ export async function run({ page, baseUrl, goldenDir, update, fakeGithub }) {
   await ready(`document.querySelector("#sidebar .nav-section")`);
   noErrors("overview");
   await snap("overview");
+  // Top-bar menus: light text on the dark top bar, also inside the opened option list.
+  const menu = await page.evaluate(`[...document.querySelectorAll("#focus-column option, #version-select option")].map((o) => { const s = getComputedStyle(o); return s.color + " on " + s.backgroundColor; })`);
+  check(menu.length > 0 && menu.every((c) => c.startsWith("rgb(255, 255, 255) on rgb(")), `top-bar menu options are white on dark (${[...new Set(menu)]})`);
   const cards = await page.evaluate(`document.querySelector("#content .stats").innerText`);
   check(/In scope 9 · Out-of-scope 1/.test(cards), `scope card text (${cards})`);
   check(/Checkbox: 2 ÷ 9 \(22%\)/.test(cards), `checkbox card text (${cards})`);
@@ -153,6 +156,8 @@ export async function run({ page, baseUrl, goldenDir, update, fakeGithub }) {
   const opts = await page.evaluate(`[...document.querySelectorAll('#drawer [data-field="group"] option')].map((o) => o.textContent.trim())`);
   check(opts.includes("A.10.1 · Keyboard keys") && opts.includes("A.9.1 · Board one") && opts.includes("B.1 · Display"), `group options list categories and sub-categories (${opts})`);
   await snap("add-form");
+  const idHelp = await page.evaluate(`({ ph: document.querySelector('#drawer [data-field="id"]').placeholder, hint: document.querySelector('#drawer [data-field="id"]').closest(".form-row").querySelector(".hint")?.textContent ?? "" })`);
+  check(/e\.g\. /.test(idHelp.ph) && /lowercase/.test(idHelp.hint) && /cannot be changed/.test(idHelp.hint), `ID field explains what to type (${JSON.stringify(idHelp)})`);
   await page.setField('#drawer [data-field="name"]', "\u89f8\u63a7\u677f");
   const emptyId = await page.evaluate(`document.querySelector('#drawer [data-field="id"]').value`);
   check(emptyId === "", `non-ASCII title leaves id empty (${emptyId})`);

@@ -975,7 +975,8 @@ function addEditor() {
       ${errorsHtml()}
       <div class="form-row"><label>Group *</label><select data-field="group">${options}</select></div>
       <div class="form-row"><label>Title *</label><input data-field="name" value="${esc(data.name)}"></div>
-      <div class="form-row"><label>ID *</label><input data-field="id" value="${esc(data.id)}" placeholder="lowercase-with-dashes"></div>
+      <div class="form-row"><label>ID *</label><input data-field="id" value="${esc(data.id)}" placeholder="e.g. fn-lock-key">
+        <div class="hint">Unique key for this feature: lowercase letters a-z, digits and "-" (e.g. <code>fn-lock-key</code>). Filled in from the title until you edit it; it cannot be changed after saving.</div></div>
       <div class="form-row"><label>Description</label><textarea data-field="description" rows="2">${esc(data.description)}</textarea></div>
       <div class="form-row"><label>Checkbox manifest id</label><input data-field="checkbox" value="${esc(data.checkbox)}" placeholder="Empty = not supported"></div>
       <div class="hint">New categories belong in the upstream features.yaml.</div>

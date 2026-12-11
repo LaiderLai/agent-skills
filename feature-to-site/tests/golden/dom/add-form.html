@@ -55,7 +55,8 @@
       
       <div class="form-row"><label>Group *</label><select data-field="group"><option value="A.1">A.1 · System</option><option value="A.2">A.2 · Display</option><option value="A.9">A.9 · Lab boards</option><option value="A.9.1">  A.9.1 · Board one</option><option value="A.10" selected="">A.10 · Input devices</option><option value="A.10.1">  A.10.1 · Keyboard keys</option><option value="A.10.2">  A.10.2 · Special keys</option><option value="A.11">A.11 · Empty category</option><option value="B.1">B.1 · Display</option></select></div>
       <div class="form-row"><label>Title *</label><input data-field="name" value=""></div>
-      <div class="form-row"><label>ID *</label><input data-field="id" value="" placeholder="lowercase-with-dashes"></div>
+      <div class="form-row"><label>ID *</label><input data-field="id" value="" placeholder="e.g. fn-lock-key">
+        <div class="hint">Unique key for this feature: lowercase letters a-z, digits and "-" (e.g. <code>fn-lock-key</code>). Filled in from the title until you edit it; it cannot be changed after saving.</div></div>
       <div class="form-row"><label>Description</label><textarea data-field="description" rows="2"></textarea></div>
       <div class="form-row"><label>Checkbox manifest id</label><input data-field="checkbox" value="" placeholder="Empty = not supported"></div>
       <div class="hint">New categories belong in the upstream features.yaml.</div>

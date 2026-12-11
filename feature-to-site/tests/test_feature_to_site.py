@@ -392,6 +392,13 @@ class ProjectTest(unittest.TestCase):
         self.assertEqual(r.returncode, 2)
         self.assertIn("Jira URL must start with https://: example.atlassian.net/browse/PROJ", r.stderr)
 
+    def test_jira_url_placeholder_host_fails(self):
+        for url in ("https://<site>.example.com/browse/PROJ", "https://exa mple.example.com/browse/PROJ", "https:///browse/PROJ"):
+            r = self.base("--jira-url", url)
+            self.assertEqual(r.returncode, 2, url)
+            self.assertIn("Jira URL has an invalid host", r.stderr, url)
+        self.assertEqual(self.base("--jira-url", "https://jira.example.com:8443/jira/browse/PROJ").returncode, 0)
+
     def test_bad_jira_key(self):
         for bad in ("1AB", "A", "PR-J", ""):
             r = self.base("--jira-url", self.SITE, "--jira-key", bad)

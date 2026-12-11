@@ -23,8 +23,11 @@ def platform_id(name):
 
 def parse_jira_url(url):
     parts = urlsplit(url)
-    if parts.scheme not in ("http", "https") or not parts.netloc:
+    if parts.scheme not in ("http", "https"):
         fail("Jira URL must start with https://: %s" % url)
+    host = parts.netloc.rsplit("@", 1)[-1]
+    if not re.fullmatch(r"[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:\d+)?", host):
+        fail("Jira URL has an invalid host (a placeholder such as <site>?): %s" % url)
     m = re.match(r"(.*?)/(?:browse|projects)(?:/|$)", parts.path)
     context = m.group(1) if m else parts.path.rstrip("/")
     context = re.sub(r"/jira/software(?:/c)?$", "", context)
