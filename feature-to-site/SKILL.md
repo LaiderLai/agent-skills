@@ -38,10 +38,13 @@ the target repo, `$B` the deploy branch, `$WORK` a scratch directory
 1. **Collect inputs** (ask in as few questions as possible):
    - **features.yaml path.** Then check it first:
      `python3 scripts/catalog_source.py <features.yaml> --fetch` (read-only
-     `git fetch`; prints path, repo, commit, `dirty`, `behind`). If `behind` > 0,
-     tell the user the clone is N commits behind and **ask before pulling — never pull
-     yourself**. If `dirty: true`, report that the file has uncommitted changes (they
-     are imported as-is and recorded). Outside git it prints a sha256 instead.
+     `git fetch`). It always prints `path` and `commit` (outside git: `path` and
+     `sha256`), and only the keys that apply: `repo` when the clone has an origin,
+     `dirty: true` when the file has uncommitted changes, `behind` when the branch
+     has an upstream (absent = no upstream, freshness unknown — say so). If `behind`
+     > 0, tell the user the clone is N commits behind and **ask before pulling — never
+     pull yourself**. If `dirty: true`, report that the file has uncommitted changes
+     (they are imported as-is and recorded).
    - **Target repo** (`$REPO`), a local clone of a GitHub repo. If the user only has a
      GitHub URL, ask whether you may clone it and where.
    - **Project name.** The page title is always `<PROJECT NAME> Feature table`, upper
@@ -67,8 +70,7 @@ the target repo, `$B` the deploy branch, `$WORK` a scratch directory
    platform names give the same id, when the URL holds no key (then ask for it and
    pass `--jira-key`), or for `main`/`master`. Never hand-write `project.yaml`.
 3. **Confirm with the user** before importing — a short table: title, platforms
-   (name → id), Jira site and key(s), catalog source (path, repo, commit, dirty,
-   behind) and the catalog counts. Skip only if the user said not to ask; then list
+   (name → id), Jira site and key(s), catalog source (the keys `catalog_source.py` printed) and the catalog counts. Skip only if the user said not to ask; then list
    these as decisions in the report.
 4. **Branch**: `$REPO` must be clean. Create `$B` from the up-to-date default branch
    (or check it out if it exists).
@@ -93,7 +95,9 @@ the target repo, `$B` the deploy branch, `$WORK` a scratch directory
    `node feature-table/tools/build.mjs check` (prints `OK: <n> categories, <n>
    sub-categories, <n> features`, matching step 6) and
    `node feature-table/tools/build.mjs build $WORK/preview`. Run the repo's own
-   linters on the new files if it has any (e.g. `yamllint`).
+   linters on the new files only when the repo has a config for them (e.g. a
+   `.yamllint` file). Report findings on bundled or generated files to the user
+   instead of hand-editing them; never "fix" generated YAML by hand.
 8. **Commit and push** one commit to `$B` only (`git push -u origin $B`). Never
    force-push, and never push to `main`, `master` or the default branch. If the push
    is rejected for permissions, tell the user rather than retrying another way.
@@ -104,6 +108,10 @@ the target repo, `$B` the deploy branch, `$WORK` a scratch directory
    steps still needed. A repo has **one** Pages site: if it warns that the live site
    comes from another branch (e.g. another table in the same repo), put that warning
    at the top of the report, because deploying `$B` replaces that site.
+   `--wait-for` waits up to `--timeout` seconds (default 600). If `origin` is not on
+   github.com or `gh` is missing / not authenticated, the check cannot see the run:
+   skip it (or pass a short `--timeout 60`); the script then says it cannot check.
+   Report that, and hand over **all** GitHub steps.
 10. **Report** using the template below, with only the still-needed steps from
     [references/github-setup.md](references/github-setup.md) filled in (all steps if
     the check could not run). **Do not change repository settings yourself** (no
@@ -132,7 +140,8 @@ Data layout and validation rules: [references/data-format.md](references/data-fo
 ```
 ## <PROJECT> Feature table pushed to <owner/repo>@<branch>
 - Commit <sha> pushed to origin/<branch> (main / default branch untouched)
-- Catalog: <path> @ <commit> (<repo>)[, uncommitted changes][, N commits behind upstream]
+- Catalog: <path> @ <commit>[ (<repo>)][, uncommitted changes]; <up to date | N commits behind upstream | no upstream>
+  (omit parts whose key catalog_source.py did not print; outside git: <path> sha256:<hash>)
 - <S> sections, <C> categories, <SC> sub-categories, <F> features (verified F/F);
   Checkbox: <n> with manifest id, <m> not supported; all In scope, no statuses yet
 - Platforms: <Board A (board-a)>, ... × EA / FC / GA
