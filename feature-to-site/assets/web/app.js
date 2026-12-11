@@ -1133,6 +1133,7 @@ function openBatchConfirm() {
     <div class="dlg-body">
       <p style="margin-top:0">Set <strong>${esc(batchTargetTitle(p.target))}</strong> to <strong>${esc(valueLabel)}</strong> on <strong>${p.changed.length}</strong> feature(s).</p>
       <ul class="hint">
+        <li>Changed: ${esc(p.changed.join(", "))}</li>
         ${p.skipped.length ? `<li>${p.skipped.length} already ${esc(valueLabel)} — skipped</li>` : ""}
         ${p.notApplicable.length ? `<li>skipped ${p.notApplicable.length} out-of-scope</li>` : ""}${p.missing.length ? `<li>Not found: ${esc(p.missing.join(", "))}</li>` : ""}
         <li>One commit touching ${touched.length} file(s): ${touched.map((f) => esc(groupTitle(f.file.doc))).join(", ")}</li>
@@ -1396,7 +1397,7 @@ async function exportHtml() {
 
 function exportCsv() {
   const cell = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-  const header = ["Section", "Category", "Sub-category", "ID", "Title", "Scope", ...state.meta.columns.map(columnTitle), "Checkbox"];
+  const header = ["Section", "Category", "Sub-category", "ID", "Feature", "Scope", ...state.meta.columns.map((c) => `${platformName(c.platform)} ${c.name}`), "Checkbox", "Custom"];
   const lines = [header.map(cell).join(",")];
   for (const file of state.files) {
     const section = sectionOf(file.doc.id);
@@ -1412,6 +1413,7 @@ function exportCsv() {
             scopeLabel(scopeOf(f)),
             ...state.meta.columns.map((c) => (f.status?.[c.id] ? statusLabel(f.status[c.id]) : "")),
             f.checkbox ?? "",
+            f.custom ? "yes" : "",
           ]
             .map(cell)
             .join(","),

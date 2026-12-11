@@ -1,6 +1,7 @@
 // Feature-table scenarios: every state ends in a DOM snapshot compared with tests/golden/dom.
 import { check, sleep } from "./cdp.mjs";
-import { snapshot } from "./snapshot.mjs";
+import { compareGolden, snapshot } from "./snapshot.mjs";
+import { checkExportHtml } from "./export_html.mjs";
 
 export async function run({ page, baseUrl, goldenDir, update, fakeGithub }) {
   const snap = (name) => snapshot(page, name, goldenDir, update);
@@ -29,6 +30,27 @@ export async function run({ page, baseUrl, goldenDir, update, fakeGithub }) {
   await snap("overview-focus-board-a-ea");
   await page.click(`[data-focus="board-b-ea"]`);
   await ready(`document.querySelector('.donut.focused[data-focus="board-b-ea"]')`);
+
+  await page.evaluate(`window.__blobs = []; const orig = URL.createObjectURL; URL.createObjectURL = (b) => { window.__blobs.push(b); return orig.call(URL, b); };`);
+  await page.click(`[data-action="export-csv"]`);
+  const csv = await page.evaluate(`window.__blobs.at(-1).text()`);
+  const head = csv.replace(/^\ufeff/, "").split("\r\n")[0];
+  check(head === '"Section","Category","Sub-category","ID","Feature","Scope","Board A EA","Board A FC","Board A GA","Board B EA","Board B FC","Board B GA","Checkbox","Custom"', `CSV header (${head})`);
+  check(/"touchpad","Touchpad","Out-of-scope"/.test(csv), "CSV has the out-of-scope touchpad row with its scope");
+  compareGolden(goldenDir, "export.csv", csv, update);
+  await checkExportHtml(page, "A.10 · Input device", async () => {
+    await page.evaluate(`location.hash = "#/g/A.10"`);
+    await page.waitFor(`document.querySelector('tr[data-open="touchpad"]')`);
+    const rows = () => page.evaluate(`document.querySelectorAll("#content tr[data-open]").length`);
+    await page.click(`[data-filter="scope"][data-value="out-of-scope"]`);
+    await page.waitFor(`document.querySelector('[data-filter="scope"][data-value="out-of-scope"].active')`);
+    const outRows = await rows();
+    check(outRows === 1 && (await page.evaluate(`Boolean(document.querySelector('tr[data-open="touchpad"]'))`)), `exported page: Out-of-scope chip shows only touchpad (${outRows})`);
+    await page.click(`[data-filter="scope"][data-value="in-scope"]`);
+    await page.waitFor(`document.querySelector('[data-filter="scope"][data-value="in-scope"].active')`);
+    const inRows = await rows();
+    check(inRows > 1 && !(await page.evaluate(`Boolean(document.querySelector('tr[data-open="touchpad"]'))`)), `exported page: In scope chip hides touchpad (${inRows} rows)`);
+  });
 
   const sections = await page.evaluate(`[...document.querySelectorAll("#sidebar .nav-section")].map((s) => s.dataset.section)`);
   check(JSON.stringify(sections) === JSON.stringify(["A", "B"]), `sidebar sections in order A, B (${sections})`);
@@ -150,6 +172,49 @@ export async function run({ page, baseUrl, goldenDir, update, fakeGithub }) {
   await page.click(`#drawer [data-action="edit"]`);
   await ready(`document.querySelector('#drawer [data-field="name"]')`);
   check((await page.evaluate(`document.querySelector('#drawer [data-field="name"]').value`)) === "Fn lock", "custom feature has editable name");
+  reset();
+
+  console.log("batch");
+  await open("#/search");
+  await ready(`document.querySelector("#source-badge.live") && document.querySelector('input[data-select="relay"]')`);
+  for (const id of ["boot-to-shell", "relay"]) await page.click(`input[data-select="${id}"]`);
+  await page.waitFor(`document.querySelector("#batch-bar")`);
+  const targets = await page.evaluate(`[...document.querySelectorAll("#batch-column option")].map((o) => o.textContent)`);
+  check(targets.includes("Scope") && targets.includes("Board A · EA"), `batch targets: columns and Scope (${targets})`);
+  await page.setField("#batch-column", "scope", "change");
+  const scopeValues = await page.evaluate(`[...document.querySelectorAll("[data-batch-value]")].map((b) => b.textContent)`);
+  check(JSON.stringify(scopeValues) === JSON.stringify(["In scope", "Out-of-scope"]), `scope batch values (${scopeValues})`);
+  await page.click(`[data-batch-value="out-of-scope"]`);
+  await page.setField("#batch-note", "kick-off");
+  await snap("batch-bar");
+  await page.click(`[data-action="batch-apply"]`);
+  await page.waitFor(`document.querySelector("#batch-confirm")`);
+  await snap("batch-confirm-scope");
+  await page.click(`#batch-confirm [data-action="batch-confirm"]`);
+  await page.waitFor(`/Saved 2 change/.test(document.querySelector("#toasts")?.textContent ?? "")`);
+  check(fakeGithub.commits.length === 1, "scope batch: one commit");
+  const touched = Object.keys(fakeGithub.commits[0].changes);
+  check(touched.length === 2, `scope batch touches two files (${touched})`);
+  for (const id of ["boot-to-shell", "relay"]) {
+    const t = [...fakeGithub.files.values()].find((x) => x.includes(`id: ${id}\n`));
+    const entry = t.slice(t.indexOf(`id: ${id}\n`)).split(/\n\s*- id: /)[0];
+    check(/scope: out-of-scope/.test(entry) && /qa: .*· Scope: In scope → Out-of-scope — kick-off"?\n/.test(entry + "\n"), `${id}: out-of-scope with QA note\n${entry}`);
+  }
+
+  for (const id of ["boot-to-shell", "relay", "caps-lock"]) await page.click(`input[data-select="${id}"]`);
+  await page.waitFor(`document.querySelector("#batch-bar")`);
+  await page.setField("#batch-column", "board-a-ea", "change");
+  const statusValues = await page.evaluate(`[...document.querySelectorAll("[data-batch-value]")].map((b) => b.textContent)`);
+  check(JSON.stringify(statusValues) === JSON.stringify(["No", "In progress", "DONE", "—"]), `status batch values (${statusValues})`);
+  await page.click(`[data-batch-value="done"]`);
+  await page.click(`[data-action="batch-apply"]`);
+  await page.waitFor(`document.querySelector("#batch-confirm")`);
+  const confirmText = await page.evaluate(`document.querySelector("#batch-confirm").textContent`);
+  check(confirmText.includes("skipped 2 out-of-scope"), `confirm lists skipped out-of-scope (${confirmText})`);
+  await snap("batch-confirm-status");
+  await page.click(`#batch-confirm [data-action="batch-confirm"]`);
+  await page.waitFor(`/Saved 1 change/.test(document.querySelector("#toasts")?.textContent ?? "")`);
+  check(fakeGithub.commits.length === 2 && Object.keys(fakeGithub.commits[1].changes).length === 1, "status batch: one commit, one file");
   reset();
 
   await page.evaluate(`localStorage.removeItem("featureTable.settings")`);

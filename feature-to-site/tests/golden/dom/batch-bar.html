@@ -1,0 +1,81 @@
+<!-- #content -->
+<main class="content" id="content">
+    <div class="crumbs"><a href="#/">Overview</a> / Search</div>
+    <div class="page-head">
+      <div>
+        <h1>All features</h1>
+        <div class="sub">Status filter applies to <strong>Board B · EA</strong>.</div>
+      </div>
+    </div>
+    <div class="toolbar"><span id="chips-host"><span class="chips" data-chips="scope"><span class="chips-label">Scope</span><button class="chip active" data-filter="scope" data-value="">All<span class="n">10</span></button><button class="chip " data-filter="scope" data-value="in-scope">In scope<span class="n">9</span></button><button class="chip " data-filter="scope" data-value="out-of-scope">Out-of-scope<span class="n">1</span></button></span><span class="chips" data-chips="status"><span class="chips-label">Status</span><button class="chip active" data-filter="status" data-value="">All<span class="n">10</span></button><button class="chip " data-filter="status" data-value="no">No<span class="n">0</span></button><button class="chip " data-filter="status" data-value="in-progress">In progress<span class="n">1</span></button><button class="chip " data-filter="status" data-value="done">DONE<span class="n">0</span></button><button class="chip " data-filter="status" data-value="unset">Not set<span class="n">8</span></button><button class="chip " data-filter="status" data-value="notdone">Not done<span class="n">9</span></button></span><span class="chips" data-chips="checkbox"><span class="chips-label">Checkbox</span><button class="chip active" data-filter="checkbox" data-value="">All<span class="n">10</span></button><button class="chip " data-filter="checkbox" data-value="has">Has checkbox<span class="n">2</span></button><button class="chip " data-filter="checkbox" data-value="none">Not supported<span class="n">8</span></button></span></span></div>
+    <div class="card table-wrap" id="list-host"><table class="matrix">
+    <thead>
+      <tr class="groups"><th></th><th></th><th></th><th colspan="3" class="grp-start">Board A</th><th colspan="3" class="grp-start">Board B</th><th class="grp-start"></th><th></th></tr>
+      <tr class="cols"><th class="sel"><input type="checkbox" data-select-all="" title="Select all visible rows" aria-label="Select all visible rows"></th><th>Feature</th><th>Scope</th><th class="st grp-start">EA</th><th class="st">FC</th><th class="st">GA</th><th class="st grp-start focus">EA</th><th class="st">FC</th><th class="st">GA</th><th class="grp-start">Checkbox</th><th>Jira · Notes</th></tr>
+    </thead>
+    <tbody data-group="A.1"><tr class="comp-heading"><td colspan="11"><a href="#/g/A.1">A.1 · System</a></td></tr><tr data-open="boot-to-shell" class="is-open picked">
+      <td class="sel"><input type="checkbox" data-select="boot-to-shell" aria-label="Select boot-to-shell"></td><td class="feat"><div class="fname">Boot to shell</div><div class="fid">boot-to-shell</div></td>
+      <td class="scope">In scope</td><td class="st grp-start"><span class="pill tone-yes" title="Resolved – done">DONE</span></td><td class="st"><span class="pill tone-yes" title="Resolved – done">DONE</span></td><td class="st"><span class="pill tone-yes" title="Resolved – done">DONE</span></td><td class="st grp-start focus"><span class="pill tone-open" title="Open – work in progress">In progress</span></td><td class="st"><span class="pill unset" title="Not set">—</span></td><td class="st"><span class="pill unset" title="Not set">—</span></td>
+      <td class="cb grp-start muted">not supported</td>
+      <td class="extra"></td>
+    </tr><tr data-open="system-reboot" class="is-open">
+      <td class="sel"><input type="checkbox" data-select="system-reboot" aria-label="Select system-reboot"></td><td class="feat"><div class="fname">System reboot</div><div class="fid">system-reboot</div></td>
+      <td class="scope">In scope</td><td class="st grp-start"><span class="pill unset" title="Not set">—</span></td><td class="st"><span class="pill unset" title="Not set">—</span></td><td class="st"><span class="pill unset" title="Not set">—</span></td><td class="st grp-start focus"><span class="pill unset" title="Not set">—</span></td><td class="st"><span class="pill unset" title="Not set">—</span></td><td class="st"><span class="pill unset" title="Not set">—</span></td>
+      <td class="cb grp-start muted">not supported</td>
+      <td class="extra"></td>
+    </tr><tr data-open="hardware-watchdog" class="is-open">
+      <td class="sel"><input type="checkbox" data-select="hardware-watchdog" aria-label="Select hardware-watchdog"></td><td class="feat"><div class="fname">Hardware watchdog</div><div class="fid">hardware-watchdog</div></td>
+      <td class="scope">In scope</td><td class="st grp-start"><span class="pill tone-warn" title="Open – not done">No</span></td><td class="st"><span class="pill unset" title="Not set">—</span></td><td class="st"><span class="pill unset" title="Not set">—</span></td><td class="st grp-start focus"><span class="pill unset" title="Not set">—</span></td><td class="st"><span class="pill unset" title="Not set">—</span></td><td class="st"><span class="pill unset" title="Not set">—</span></td>
+      <td class="cb grp-start" title="com.example::has_watchdog">has_watchdog</td>
+      <td class="extra"><a class="jira" href="https://example.atlassian.net/browse/PROJ-12" target="_blank" rel="noopener">PROJ-12</a><span class="has-notes" title="2 note(s)">🗒 2</span></td>
+    </tr></tbody><tbody data-group="A.2"><tr class="comp-heading"><td colspan="11"><a href="#/g/A.2">A.2 · Display</a></td></tr><tr data-open="hdmi-output" class="is-open">
+      <td class="sel"><input type="checkbox" data-select="hdmi-output" aria-label="Select hdmi-output"></td><td class="feat"><div class="fname">HDMI output</div><div class="fid">hdmi-output</div></td>
+      <td class="scope">In scope</td><td class="st grp-start"><span class="pill unset" title="Not set">—</span></td><td class="st"><span class="pill unset" title="Not set">—</span></td><td class="st"><span class="pill unset" title="Not set">—</span></td><td class="st grp-start focus"><span class="pill unset" title="Not set">—</span></td><td class="st"><span class="pill unset" title="Not set">—</span></td><td class="st"><span class="pill unset" title="Not set">—</span></td>
+      <td class="cb grp-start" title="com.example::has_hdmi">has_hdmi</td>
+      <td class="extra"></td>
+    </tr></tbody><tbody data-group="A.9.1"><tr class="comp-heading"><td colspan="11"><a href="#/g/A.9.1">A.9.1 · Board one</a></td></tr><tr data-open="relay" class="is-open picked">
+      <td class="sel"><input type="checkbox" data-select="relay" aria-label="Select relay"></td><td class="feat"><div class="fname">Relay</div><div class="fid">relay</div></td>
+      <td class="scope">In scope</td><td class="st grp-start"><span class="pill unset" title="Not set">—</span></td><td class="st"><span class="pill unset" title="Not set">—</span></td><td class="st"><span class="pill unset" title="Not set">—</span></td><td class="st grp-start focus"><span class="pill unset" title="Not set">—</span></td><td class="st"><span class="pill unset" title="Not set">—</span></td><td class="st"><span class="pill unset" title="Not set">—</span></td>
+      <td class="cb grp-start muted">not supported</td>
+      <td class="extra"></td>
+    </tr></tbody><tbody data-group="A.10"><tr class="comp-heading"><td colspan="11"><a href="#/g/A.10">A.10 · Input devices</a></td></tr><tr data-open="touchpad" class="out-of-scope">
+      <td class="sel"><input type="checkbox" data-select="touchpad" aria-label="Select touchpad"></td><td class="feat"><div class="fname">Touchpad</div><div class="fid">touchpad</div></td>
+      <td class="scope">Out-of-scope</td><td class="st grp-start"></td><td class="st"></td><td class="st"></td><td class="st grp-start focus"></td><td class="st"></td><td class="st"></td>
+      <td class="cb grp-start muted">not supported</td>
+      <td class="extra"></td>
+    </tr></tbody><tbody data-group="A.10.1"><tr class="comp-heading"><td colspan="11"><a href="#/g/A.10.1">A.10.1 · Keyboard keys</a></td></tr><tr data-open="caps-lock" class="is-open">
+      <td class="sel"><input type="checkbox" data-select="caps-lock" aria-label="Select caps-lock"></td><td class="feat"><div class="fname">Caps lock</div><div class="fid">caps-lock</div></td>
+      <td class="scope">In scope</td><td class="st grp-start"><span class="pill unset" title="Not set">—</span></td><td class="st"><span class="pill unset" title="Not set">—</span></td><td class="st"><span class="pill unset" title="Not set">—</span></td><td class="st grp-start focus"><span class="pill unset" title="Not set">—</span></td><td class="st"><span class="pill unset" title="Not set">—</span></td><td class="st"><span class="pill unset" title="Not set">—</span></td>
+      <td class="cb grp-start muted">not supported</td>
+      <td class="extra"></td>
+    </tr><tr data-open="num-lock" class="is-open">
+      <td class="sel"><input type="checkbox" data-select="num-lock" aria-label="Select num-lock"></td><td class="feat"><div class="fname">Num lock</div><div class="fid">num-lock</div></td>
+      <td class="scope">In scope</td><td class="st grp-start"><span class="pill unset" title="Not set">—</span></td><td class="st"><span class="pill unset" title="Not set">—</span></td><td class="st"><span class="pill unset" title="Not set">—</span></td><td class="st grp-start focus"><span class="pill unset" title="Not set">—</span></td><td class="st"><span class="pill unset" title="Not set">—</span></td><td class="st"><span class="pill unset" title="Not set">—</span></td>
+      <td class="cb grp-start muted">not supported</td>
+      <td class="extra"></td>
+    </tr></tbody><tbody data-group="A.10.2"><tr class="comp-heading"><td colspan="11"><a href="#/g/A.10.2">A.10.2 · Special keys</a></td></tr><tr data-open="power-key" class="is-open">
+      <td class="sel"><input type="checkbox" data-select="power-key" aria-label="Select power-key"></td><td class="feat"><div class="fname">Power key</div><div class="fid">power-key</div></td>
+      <td class="scope">In scope</td><td class="st grp-start"><span class="pill unset" title="Not set">—</span></td><td class="st"><span class="pill unset" title="Not set">—</span></td><td class="st"><span class="pill unset" title="Not set">—</span></td><td class="st grp-start focus"><span class="pill unset" title="Not set">—</span></td><td class="st"><span class="pill unset" title="Not set">—</span></td><td class="st"><span class="pill unset" title="Not set">—</span></td>
+      <td class="cb grp-start muted">not supported</td>
+      <td class="extra"></td>
+    </tr></tbody><tbody data-group="B.1"><tr class="comp-heading"><td colspan="11"><a href="#/g/B.1">B.1 · Display</a></td></tr><tr data-open="wayland-session" class="is-open">
+      <td class="sel"><input type="checkbox" data-select="wayland-session" aria-label="Select wayland-session"></td><td class="feat"><div class="fname">Wayland session</div><div class="fid">wayland-session</div></td>
+      <td class="scope">In scope</td><td class="st grp-start"><span class="pill unset" title="Not set">—</span></td><td class="st"><span class="pill unset" title="Not set">—</span></td><td class="st"><span class="pill unset" title="Not set">—</span></td><td class="st grp-start focus"><span class="pill unset" title="Not set">—</span></td><td class="st"><span class="pill unset" title="Not set">—</span></td><td class="st"><span class="pill unset" title="Not set">—</span></td>
+      <td class="cb grp-start muted">not supported</td>
+      <td class="extra"></td>
+    </tr></tbody></table></div></main>
+
+<!-- #drawer -->
+<aside class="drawer" id="drawer" aria-hidden="true"></aside>
+
+<!-- #batch-bar -->
+<div id="batch-bar" class="batch-bar">
+    <strong class="batch-count">2 selected</strong>
+    <label class="batch-field">Set <select id="batch-column"><option value="scope" selected="">Scope</option><option value="board-a-ea">Board A · EA</option><option value="board-a-fc">Board A · FC</option><option value="board-a-ga">Board A · GA</option><option value="board-b-ea">Board B · EA</option><option value="board-b-fc">Board B · FC</option><option value="board-b-ga">Board B · GA</option></select></label>
+    <span class="seg"><button type="button" data-batch-value="in-scope" class=" ">In scope</button><button type="button" data-batch-value="out-of-scope" class=" on">Out-of-scope</button></span>
+    <textarea id="batch-note" rows="1" placeholder="Meeting note (optional) — added to the notes of every changed feature"></textarea>
+    <button class="btn" data-action="batch-clear">Cancel</button>
+    <button class="btn btn-primary" data-action="batch-apply">Apply &amp; save</button></div>
+
+<!-- #dialog -->
+<dialog id="dialog"></dialog>
