@@ -61,8 +61,8 @@ the target repo, `$B` the deploy branch, `$WORK` a scratch directory
      assume a count. Each gets an id (slug) and the fixed phases EA, FC, GA.
    - **Deploy branch** (`$B`), optional. Never `main`, `master` or the repo's default
      branch. If none is given — or one of those is asked for — use
-     `feature-table-<project-slug>` (lowercase, hyphens) and say why; it can be merged
-     later through a normal PR.
+     `feature-table-<project-slug>` (lowercase, hyphens) and say why. Merging `$B`
+     into the default branch is the user's job: never merge it and never open a PR.
    - **GitHub repository** is derived, not asked: parse `owner/name` from
      `git -C $REPO remote get-url origin`. Only if origin is not on GitHub, ask for it
      (the `owner/name` part of the repo's GitHub URL, which the web editor needs).
@@ -76,8 +76,20 @@ the target repo, `$B` the deploy branch, `$WORK` a scratch directory
    (name → id), Jira site and key(s), catalog source (the keys `catalog_source.py`
    printed) and the catalog counts. Skip only if the user said not to ask; then
    list these as decisions in the report.
-4. **Branch**: `$REPO` must be clean. Create `$B` from the up-to-date default branch
-   (or check it out if it exists).
+4. **Branch**: `$REPO` must be clean. Always start from the remote's **latest**
+   default-branch commit, never from a possibly stale local copy:
+   `git -C $REPO fetch origin`, then find the default branch: try
+   `git -C $REPO symbolic-ref --short refs/remotes/origin/HEAD`; if that fails (it
+   often does in fresh clones), run `git -C $REPO remote show origin` and read
+   "HEAD branch". If neither gives it, ask the user — never guess it from the
+   branch list.
+   - If `$B` does not exist locally or on `origin`:
+     `git -C $REPO checkout -b $B origin/<default>` (or `git switch -c`).
+   - If `$B` already exists — locally or as `origin/$B` (e.g. an earlier install,
+     or edits committed from the web) — **stop and ask the user** what to do (for
+     example: pick a new branch name created from the latest default, or let them
+     handle the existing branch). Never reuse, reset, rebase or force-push it on
+     your own.
 5. **Install**: `python3 scripts/scaffold.py $REPO --deploy-branch $B --project $WORK/project.yaml`
    It refuses `main`, `master` and the default branch; if it warns that the default
    branch could not be determined, confirm with the user that `$B` is not it.
@@ -105,6 +117,8 @@ the target repo, `$B` the deploy branch, `$WORK` a scratch directory
 8. **Commit and push** one commit to `$B` only (`git push -u origin $B`). Never
    force-push, and never push to `main`, `master` or the default branch. If the push
    is rejected for permissions, tell the user rather than retrying another way.
+   Stop there: do not merge `$B` into the default branch and do not open a PR —
+   the user does that.
 9. **Check GitHub, read-only.** If `origin` (parsed in step 1) is not on
    github.com, skip this step entirely, say so in the report and list **all**
    GitHub steps. Otherwise run:
@@ -130,6 +144,9 @@ Data layout and validation rules: [references/data-format.md](references/data-fo
 |------|-----------|
 | Writing your own page, converter or workflow | Use the bundled scripts and `assets/` only |
 | Pushing to `main` / the default branch | Dedicated `feature-table-<project-slug>` branch, one commit |
+| Branching from a stale local default branch | `git fetch origin`, branch from `origin/<default>` |
+| `$B` already exists (locally or on origin) | Stop and ask; never reuse, reset, rebase or force-push it |
+| Merging `$B` or opening a PR | Don't — the user merges into the default branch |
 | Importing a stale catalog | `catalog_source.py --fetch` first; behind → ask before pulling, never pull |
 | Copying `features.yaml` into the repo | Only `convert_features.py` output goes in; the source is recorded in `_meta.yaml` |
 | User wants a new category / sub-category | It belongs upstream in `features.yaml`; the site only adds features |
@@ -144,7 +161,8 @@ Data layout and validation rules: [references/data-format.md](references/data-fo
 
 ```
 ## <PROJECT> Feature table pushed to <owner/repo>@<branch>
-- Commit <sha> pushed to origin/<branch> (main / default branch untouched)
+- Commit <sha> pushed to origin/<branch>, based on origin/<default> @ <sha7>
+  (default branch untouched; merging <branch> into it is up to you)
 - Catalog: <features.yaml path as given> @ <commit>[ (<repo>)][, uncommitted changes];
   <up to date | N commits behind upstream | freshness unknown (no upstream)>
   (omit parts whose key catalog_source.py did not print; outside git: sha256:<hash>)
