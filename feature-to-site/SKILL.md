@@ -61,8 +61,10 @@ the target repo, `$B` the deploy branch, `$WORK` a scratch directory
      assume a count. Each gets an id (slug) and the fixed phases EA, FC, GA.
    - **Deploy branch** (`$B`), optional. Never `main`, `master` or the repo's default
      branch. If none is given — or one of those is asked for — use
-     `feature-table-<project-slug>` (lowercase, hyphens) and say why. Merging `$B`
-     into the default branch is the user's job: never merge it and never open a PR.
+     `feature-table/<project-slug>` (lowercase, hyphens) and say why. Versions are
+     tags `feature-table/<version>`, so a version can never be named
+     `<project-slug>` (the site refuses it). Merging `$B` into the default branch is
+     the user's job: never merge it and never open a PR.
    - **GitHub repository** is derived, not asked: parse `owner/name` from
      `git -C $REPO remote get-url origin`. Only if origin is not on GitHub, ask for it
      (the `owner/name` part of the repo's GitHub URL, which the web editor needs).
@@ -143,7 +145,7 @@ Data layout and validation rules: [references/data-format.md](references/data-fo
 | Trap | Do instead |
 |------|-----------|
 | Writing your own page, converter or workflow | Use the bundled scripts and `assets/` only |
-| Pushing to `main` / the default branch | Dedicated `feature-table-<project-slug>` branch, one commit |
+| Pushing to `main` / the default branch | Dedicated `feature-table/<project-slug>` branch, one commit |
 | Branching from a stale local default branch | `git fetch origin`, branch from `origin/<default>` |
 | `$B` already exists (locally or on origin) | Stop and ask; never reuse, reset, rebase or force-push it |
 | Merging `$B` or opening a PR | Don't — the user merges into the default branch |

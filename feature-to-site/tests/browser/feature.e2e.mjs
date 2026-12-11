@@ -230,6 +230,21 @@ export async function run({ page, baseUrl, goldenDir, update, fakeGithub }) {
   check(fakeGithub.commits.length === 2 && Object.keys(fakeGithub.commits[1].changes).length === 1, "status batch: one commit, one file");
   reset();
 
+  console.log("branch with a slash");
+  await open("#/g/A.1?open=hardware-watchdog");
+  await ready(`document.querySelector("#source-badge.live") && document.querySelector("#drawer.open h2")`);
+  const history = await page.evaluate(`[...document.querySelectorAll("#drawer a")].find((a) => a.textContent.includes("History"))?.getAttribute("href")`);
+  check(history?.includes("/commits/feature-table/demo/feature-table/data/"), `History link keeps the slash in the branch (${history})`);
+  await page.setField("#version-select", "__new", "change");
+  await page.waitFor(`document.querySelector("#version-form")`);
+  await page.setField(`#version-form [name="version"]`, "demo", "input");
+  await page.click("#version-create");
+  await page.waitFor(`!document.querySelector("#version-error").hidden`);
+  const verr = await page.evaluate(`document.querySelector("#version-error").textContent`);
+  check(verr.includes("same name as the branch"), `version named like the branch is refused (${verr})`);
+  check(fakeGithub.commits.length === 0, "no tag created");
+  await page.evaluate(`document.querySelector("#dialog").close()`);
+
   await page.evaluate(`localStorage.removeItem("featureTable.settings")`);
   noErrors("live");
 }

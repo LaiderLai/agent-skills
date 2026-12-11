@@ -894,7 +894,7 @@ function featureView({ file, groupId, feature }) {
     <div class="drawer-foot">
       ${editButton(feature.id)}
       <span class="spacer"></span>
-      <a class="btn btn-ghost app-only" href="https://github.com/${repo().name}/commits/${encodeURIComponent(repo().branch)}/${file.path}" target="_blank" rel="noopener">History ↗</a>
+      <a class="btn btn-ghost app-only" href="${githubUrl("commits", file.path)}" target="_blank" rel="noopener">History ↗</a>
       <a class="btn btn-ghost app-only" href="${githubUrl("blob", file.path)}" target="_blank" rel="noopener">YAML ↗</a>
     </div>`;
 }
@@ -1306,6 +1306,7 @@ function openCreateVersion() {
     button.textContent = "Creating…";
     try {
       if (state.versions.some((v) => v.name === version)) throw new Error(`Version “${version}” already exists.`);
+      if (`${tagPrefix}${version}` === branch) throw new Error(`Version “${version}” would give the tag the same name as the branch ${branch}; pick another name.`);
       const head = await gh(`/repos/${name}/git/ref/${encodePath(`heads/${branch}`)}`);
       const tag = await gh(`/repos/${name}/git/tags`, {
         method: "POST",

@@ -4,7 +4,7 @@ jira_projects:
 - PROJ
 repository:
   name: example-org/example-repo
-  branch: feature-table-demo
+  branch: feature-table/demo
 platforms:
 - id: board-a
   name: Board A

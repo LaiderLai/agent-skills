@@ -7,7 +7,7 @@
   ],
   "repository": {
    "name": "example-org/example-repo",
-   "branch": "feature-table-demo",
+   "branch": "feature-table/demo",
    "path": "feature-table/data",
    "tag_prefix": "feature-table/"
   },

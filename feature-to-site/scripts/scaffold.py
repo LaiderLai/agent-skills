@@ -73,7 +73,7 @@ def main():
     if args.deploy_branch in protected:
         sys.exit(
             f"error: refusing to deploy from {args.deploy_branch!r} (main, master and the default branch "
-            "are not allowed); use a dedicated branch such as feature-table-<project>"
+            "are not allowed); use a dedicated branch such as feature-table/<project>"
         )
     target = repo / "feature-table"
     workflow = repo / ".github" / "workflows" / "feature-site.yml"

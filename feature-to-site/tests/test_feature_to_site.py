@@ -67,7 +67,7 @@ class ScaffoldTest(unittest.TestCase):
             f.write("name: Demo\n")
         self.assertEqual(
             self.scaffold(
-                "--deploy-branch", "feature-table-demo", "--project", project
+                "--deploy-branch", "feature-table/demo", "--project", project
             ).returncode,
             0,
         )
@@ -77,14 +77,14 @@ class ScaffoldTest(unittest.TestCase):
             workflow = f.read()
         self.assertTrue(workflow.startswith("name: Feature Site"))
         self.assertNotIn("__DEPLOY_BRANCH__", workflow)
-        self.assertIn("refs/heads/feature-table-demo", workflow)
+        self.assertIn("refs/heads/feature-table/demo", workflow)
         self.assertTrue(
             os.path.exists(
                 os.path.join(self.repo, "feature-table", "tools", "project.yaml")
             )
         )
         self.assertEqual(
-            self.scaffold("--deploy-branch", "feature-table-demo").returncode, 1
+            self.scaffold("--deploy-branch", "feature-table/demo").returncode, 1
         )  # already installed
 
 
@@ -117,7 +117,7 @@ class BuildTest(unittest.TestCase):
         git(self.repo, "init", "-q", "-b", "main")
         git(self.repo, "commit", "-q", "--allow-empty", "-m", "init")
         r = run(os.path.join(SCRIPTS, "scaffold.py"), self.repo,
-                "--deploy-branch", "feature-table-demo")
+                "--deploy-branch", "feature-table/demo")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.data = os.path.join(self.repo, "feature-table", "data")
         os.makedirs(self.data, exist_ok=True)
@@ -212,7 +212,7 @@ print(json.dumps(answer))
 class GithubStatusTest(unittest.TestCase):
     """github_status.py against a fake `gh`, so no network is needed."""
 
-    REPO, BRANCH = "org/repo", "feature-table-demo"
+    REPO, BRANCH = "org/repo", "feature-table/demo"
     SHA = "abc1234def5678abc1234def5678abc1234def56"  # full sha of the pushed commit
     SHORT = SHA[:7]
 
@@ -349,7 +349,7 @@ class ProjectTest(unittest.TestCase):
     def base(self, *extra):
         return self.make(
             "--name", "falcon", "--platform", "Board A",
-            "--repo", "example-org/example-repo", "--branch", "feature-table-falcon",
+            "--repo", "example-org/example-repo", "--branch", "feature-table/falcon",
             *extra,
         )
 
@@ -390,7 +390,7 @@ class ProjectTest(unittest.TestCase):
         self.assertEqual(d["jira_url"], self.SITE + "/browse/")
         self.assertEqual(d["jira_projects"], ["PROJ"])
         self.assertEqual(d["title"], "FALCON Feature table")
-        self.assertEqual(d["repository"], {"name": "example-org/example-repo", "branch": "feature-table-falcon"})
+        self.assertEqual(d["repository"], {"name": "example-org/example-repo", "branch": "feature-table/falcon"})
         self.assertEqual(d["platforms"], [{"id": "board-a", "name": "Board A"}])
 
     def test_no_jira(self):

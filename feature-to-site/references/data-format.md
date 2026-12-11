@@ -13,7 +13,7 @@ jira_projects:                                      # optional
   - PROJ
 repository:
   name: example-org/example-repo
-  branch: feature-table-proj
+  branch: feature-table/proj
   path: feature-table/data
   tag_prefix: feature-table/
 source:                       # where the catalog came from (informational)
