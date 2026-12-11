@@ -261,6 +261,25 @@ class GithubStatusTest(unittest.TestCase):
     def runs_path(self):
         return f"repos/{self.REPO}/actions/runs?branch={self.BRANCH}&per_page=20"
 
+    def test_wildcard_rules_cover_the_branch_and_tags(self):
+        responses = self.base(self.BRANCH)
+        responses[f"repos/{self.REPO}/environments/github-pages/deployment-branch-policies"] = [
+            {"branch_policies": [{"type": "branch", "name": "feature-table/*"}, {"type": "tag", "name": "feature-table/*"}]}
+        ]
+        out = self.run_status(responses)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertNotIn("add branch rule", out.stdout)
+        self.assertNotIn("add tag rule", out.stdout)
+
+    def test_unrelated_wildcard_rule_does_not_cover_the_branch(self):
+        responses = self.base(self.BRANCH)
+        responses[f"repos/{self.REPO}/environments/github-pages/deployment-branch-policies"] = [
+            {"branch_policies": [{"type": "branch", "name": "release/*"}, {"type": "tag", "name": "feature-table/*"}]}
+        ]
+        out = self.run_status(responses)
+        self.assertIn(f"add branch rule {self.BRANCH}", out.stdout)
+        self.assertNotIn("add tag rule", out.stdout)
+
     def test_waits_for_the_push_run_before_reporting(self):
         responses = self.base(self.BRANCH)
         run_obj = {

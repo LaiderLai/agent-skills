@@ -16,11 +16,22 @@ authenticated, says so; then hand the user all steps.
 
 import argparse
 import json
+import re
 import shutil
 import subprocess
 import time
 
 TAG_RULE = "feature-table/*"
+TAG_SAMPLE = "feature-table/v1.0"  # any version tag the site creates
+
+
+def rule_matches(pattern, name):
+    """GitHub deployment-rule patterns: `*` stays within one path segment, `**` spans `/`."""
+    regex = "".join(
+        ".*" if part == "**" else "[^/]*" if part == "*" else "[^/]" if part == "?" else re.escape(part)
+        for part in re.split(r"(\*\*|\*|\?)", pattern)
+    )
+    return re.fullmatch(regex, name) is not None
 
 
 def gh(path):
@@ -131,8 +142,8 @@ def main():
         )
     missing = [
         f"{t} rule {n}"
-        for t, n in (("branch", branch), ("tag", TAG_RULE))
-        if (t, n) not in rules
+        for t, n, sample in (("branch", branch, branch), ("tag", TAG_RULE, TAG_SAMPLE))
+        if not any(rt == t and rule_matches(rn, sample) for rt, rn in rules)
     ]
 
     live = None
