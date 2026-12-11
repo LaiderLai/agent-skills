@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { applyBatch, batchNoteLine, batchCommitMessage, findFeature } from "../assets/web/model.js";
+import { applyBatch, batchNoteLine, batchCommitMessage, findFeature, syncPhase, syncCommitMessage } from "../assets/web/model.js";
 
 const doc = () => ({
   id: "A.1", name: "Cat",
@@ -47,4 +47,39 @@ test("out then in keeps status and notes", () => {
 test("lines", () => {
   assert.equal(batchNoteLine("2026-12-03", "T", "\u2014", "No", "n"), "2026-12-03 \u00b7 T: \u2014 \u2192 No \u2014 n");
   assert.equal(batchCommitMessage("Board A \u00b7 EA", "DONE", 2), "feature-table: set Board A \u00b7 EA to DONE for 2 feature(s)");
+});
+
+test("syncPhase copies source phase to target phase", () => {
+  const d = {
+    id: "A.1", name: "Cat",
+    features: [
+      { id: "a", name: "A", status: { "board-a-ea": "done" }, notes: { qa: "x" } },
+      { id: "b", name: "B", status: { "board-a-ea": "no", "board-a-fc": "done" } },
+      { id: "c", name: "C", status: { "board-a-ea": "in-progress", "board-a-fc": "in-progress" } },
+      { id: "d", name: "D", status: { "board-a-fc": "done" } },
+      { id: "e", name: "E", scope: "out-of-scope", status: { "board-a-ea": "done" } },
+    ],
+    children: [{ id: "A.1.1", name: "C", features: [{ id: "f", name: "F", status: { "board-a-ea": "done" } }] }],
+  };
+  const before = JSON.parse(JSON.stringify(d));
+  const r = syncPhase(d, "board-a-ea", "board-a-fc");
+  assert.deepEqual(d, before);
+  assert.deepEqual(r.set, [{ id: "a", from: "unset" }, { id: "b", from: "done" }, { id: "f", from: "unset" }]);
+  assert.deepEqual(r.overwritten, [{ id: "b", from: "done", to: "no" }]);
+  assert.deepEqual(r.unchanged, ["c"]);
+  assert.deepEqual(r.sourceUnset, ["d"]);
+  assert.deepEqual(r.outOfScope, ["e"]);
+  assert.equal(findFeature(r.doc, "d").feature.status["board-a-fc"], "done");
+  assert.equal(findFeature(r.doc, "e").feature.status["board-a-fc"], undefined);
+  assert.equal(findFeature(r.doc, "a").feature.status["board-a-fc"], "done");
+  assert.equal(findFeature(r.doc, "b").feature.status["board-a-fc"], "no");
+  assert.equal(findFeature(r.doc, "f").feature.status["board-a-fc"], "done");
+  for (const id of ["a", "b", "c", "d", "e", "f"]) {
+    assert.deepEqual(findFeature(r.doc, id).feature.notes, findFeature(before, id).feature.notes);
+  }
+});
+
+test("syncCommitMessage", () => {
+  assert.equal(syncCommitMessage("Board A", "FC", "EA", 1), "feature-table: sync Board A \u00b7 FC from EA for 1 feature");
+  assert.ok(syncCommitMessage("Board A", "FC", "EA", 3).endsWith("for 3 features"));
 });

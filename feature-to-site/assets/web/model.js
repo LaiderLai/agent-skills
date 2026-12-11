@@ -298,3 +298,40 @@ export function utf8ToBase64(text) {
   for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(binary);
 }
+
+/** Copy `fromColumn` statuses onto `toColumn` for in-scope features; never touches notes. */
+export function syncPhase(doc, fromColumn, toColumn) {
+  const out = JSON.parse(JSON.stringify(doc));
+  const set = [];
+  const overwritten = [];
+  const unchanged = [];
+  const sourceUnset = [];
+  const outOfScope = [];
+  for (const { group } of groupsOf(out)) {
+    for (const feature of group.features ?? []) {
+      if (scopeOf(feature) === "out-of-scope") {
+        outOfScope.push(feature.id);
+        continue;
+      }
+      const source = feature.status?.[fromColumn] || "unset";
+      if (source === "unset") {
+        sourceUnset.push(feature.id);
+        continue;
+      }
+      const old = feature.status?.[toColumn] || "unset";
+      if (old === source) {
+        unchanged.push(feature.id);
+        continue;
+      }
+      feature.status = { ...feature.status, [toColumn]: source };
+      set.push({ id: feature.id, from: old });
+      if (old !== "unset") overwritten.push({ id: feature.id, from: old, to: source });
+    }
+  }
+  return { doc: out, set, overwritten, unchanged, sourceUnset, outOfScope };
+}
+
+/** Commit message for a phase sync: `feature-table: sync <Platform> · <Phase> from <Prev> for N feature(s)`. */
+export function syncCommitMessage(platformName, phaseName, prevName, n) {
+  return `feature-table: sync ${platformName} \u00b7 ${phaseName} from ${prevName} for ${n} feature${n === 1 ? "" : "s"}`;
+}
