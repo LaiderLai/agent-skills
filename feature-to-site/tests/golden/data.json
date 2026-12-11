@@ -1,0 +1,190 @@
+{
+ "meta": {
+  "title": "DEMO Feature table",
+  "jira_url": "https://example.atlassian.net/browse/",
+  "jira_projects": [
+   "PROJ"
+  ],
+  "repository": {
+   "name": "example-org/example-repo",
+   "branch": "feature-table/demo",
+   "path": "feature-table/data",
+   "tag_prefix": "feature-table/"
+  },
+  "source": {
+   "path": "<path>",
+   "repo": "<repo>",
+   "commit": "<commit>",
+   "imported": "<imported>"
+  },
+  "platforms": [
+   {
+    "id": "board-a",
+    "name": "Board A"
+   },
+   {
+    "id": "board-b",
+    "name": "Board B"
+   }
+  ],
+  "phases": [
+   {
+    "id": "ea",
+    "name": "EA"
+   },
+   {
+    "id": "fc",
+    "name": "FC"
+   },
+   {
+    "id": "ga",
+    "name": "GA"
+   }
+  ],
+  "sections": [
+   {
+    "id": "A",
+    "code": "A",
+    "catalog_id": "hardware",
+    "name": "Hardware",
+    "description": "Hardware enablement features"
+   },
+   {
+    "id": "B",
+    "code": "B",
+    "catalog_id": "software",
+    "name": "Software"
+   }
+  ]
+ },
+ "files": [
+  {
+   "path": "feature-table/data/A.01-system.yaml",
+   "doc": {
+    "id": "A.1",
+    "catalog_id": "system",
+    "name": "System",
+    "features": [
+     {
+      "id": "boot-to-shell",
+      "name": "Boot to shell"
+     },
+     {
+      "id": "system-reboot",
+      "name": "System reboot"
+     },
+     {
+      "id": "hardware-watchdog",
+      "name": "Hardware watchdog",
+      "description": "Watchdog timer: resets the board on hang",
+      "checkbox": "com.example::has_watchdog"
+     }
+    ]
+   }
+  },
+  {
+   "path": "feature-table/data/A.02-hardware-display.yaml",
+   "doc": {
+    "id": "A.2",
+    "catalog_id": "hardware-display",
+    "name": "Display",
+    "features": [
+     {
+      "id": "hdmi-output",
+      "code": "A.2.0.1",
+      "name": "HDMI output",
+      "checkbox": "com.example::has_hdmi"
+     }
+    ]
+   }
+  },
+  {
+   "path": "feature-table/data/A.09-lab-boards.yaml",
+   "doc": {
+    "id": "A.9",
+    "catalog_id": "lab-boards",
+    "name": "Lab boards",
+    "features": [],
+    "children": [
+     {
+      "id": "A.9.1",
+      "catalog_id": "board-one",
+      "name": "Board one",
+      "features": [
+       {
+        "id": "relay",
+        "name": "Relay"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "path": "feature-table/data/A.10-input-device.yaml",
+   "doc": {
+    "id": "A.10",
+    "catalog_id": "input-device",
+    "name": "Input devices",
+    "features": [
+     {
+      "id": "touchpad",
+      "name": "Touchpad"
+     }
+    ],
+    "children": [
+     {
+      "id": "A.10.1",
+      "catalog_id": "keyboard-keys",
+      "name": "Keyboard keys",
+      "features": [
+       {
+        "id": "caps-lock",
+        "name": "Caps lock"
+       },
+       {
+        "id": "num-lock",
+        "name": "Num lock"
+       }
+      ]
+     },
+     {
+      "id": "A.10.2",
+      "catalog_id": "special-keys",
+      "name": "Special keys",
+      "features": [
+       {
+        "id": "power-key",
+        "name": "Power key"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "path": "feature-table/data/A.11-empty-category.yaml",
+   "doc": {
+    "id": "A.11",
+    "catalog_id": "empty-category",
+    "name": "Empty category",
+    "features": []
+   }
+  },
+  {
+   "path": "feature-table/data/B.01-software-display.yaml",
+   "doc": {
+    "id": "B.1",
+    "catalog_id": "software-display",
+    "name": "Display",
+    "features": [
+     {
+      "id": "wayland-session",
+      "name": "Wayland session"
+     }
+    ]
+   }
+  }
+ ],
+ "versions": []
+}

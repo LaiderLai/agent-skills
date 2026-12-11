@@ -1,0 +1,21 @@
+id: A.10
+catalog_id: input-device
+name: Input devices
+features:
+  - id: touchpad
+    name: Touchpad
+children:
+  - id: A.10.1
+    catalog_id: keyboard-keys
+    name: Keyboard keys
+    features:
+      - id: caps-lock
+        name: Caps lock
+      - id: num-lock
+        name: Num lock
+  - id: A.10.2
+    catalog_id: special-keys
+    name: Special keys
+    features:
+      - id: power-key
+        name: Power key

@@ -1,0 +1,73 @@
+- title: Hardware
+  code: A
+  id: hardware
+  description: Hardware enablement features
+  children:
+    - title: System
+      code: A.1.0
+      id: system
+      features:
+        - title: Boot to shell
+          description: ""
+          id: boot-to-shell
+        - title: System reboot
+          id: system-reboot
+        - title: Hardware watchdog
+          description: "Watchdog timer: resets the board on hang"
+          id: hardware-watchdog
+          metadata:
+            checkbox:
+              manifest-id: com.example::has_watchdog
+    - title: Display
+      code: A.2.0
+      id: hardware-display
+      features:
+        - title: HDMI output
+          id: hdmi-output
+          code: A.2.0.1
+          metadata:
+            checkbox-manifest-id: com.example::has_hdmi
+    - title: Input devices
+      code: A.10.0
+      id: input-device
+      features:
+        - title: Touchpad
+          id: touchpad
+      children:
+        - title: Special keys
+          code: A.10.2
+          id: special-keys
+          features:
+            - title: Power key
+              id: power-key
+        - title: Keyboard keys
+          code: A.10.1
+          id: keyboard-keys
+          features:
+            - title: Caps lock
+              id: caps-lock
+            - title: Num lock
+              id: num-lock
+    - title: Lab boards
+      code: A.9.0
+      id: lab-boards
+      children:
+        - title: Board one
+          code: A.9.1
+          id: board-one
+          features:
+            - title: Relay
+              id: relay
+    - title: Empty category
+      code: A.11.0
+      id: empty-category
+- title: Software
+  code: B
+  id: software
+  children:
+    - title: Display
+      code: B.1.0
+      id: software-display
+      features:
+        - title: Wayland session
+          id: wayland-session

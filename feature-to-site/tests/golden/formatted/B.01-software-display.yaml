@@ -1,0 +1,6 @@
+id: B.1
+catalog_id: software-display
+name: Display
+features:
+  - id: wayland-session
+    name: Wayland session
