@@ -38,7 +38,7 @@ export async function run({ page, baseUrl, goldenDir, update, fakeGithub }) {
   check(head === '"Section","Category","Sub-category","ID","Feature","Scope","Board A EA","Board A FC","Board A GA","Board B EA","Board B FC","Board B GA","Checkbox","Custom"', `CSV header (${head})`);
   check(/"touchpad","Touchpad","Out-of-scope"/.test(csv), "CSV has the out-of-scope touchpad row with its scope");
   compareGolden(goldenDir, "export.csv", csv, update);
-  await checkExportHtml(page, "A.10 · Input device", async () => {
+  await checkExportHtml(page, "A.10 · Input devices", async () => {
     await page.evaluate(`location.hash = "#/g/A.10"`);
     await page.waitFor(`document.querySelector('tr[data-open="touchpad"]')`);
     const rows = () => page.evaluate(`document.querySelectorAll("#content tr[data-open]").length`);
