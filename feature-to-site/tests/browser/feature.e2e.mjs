@@ -133,6 +133,13 @@ export async function run({ page, baseUrl, goldenDir, update, fakeGithub }) {
     del: [...document.querySelectorAll("#drawer button, #drawer a")].some((b) => /delete/i.test(b.textContent + (b.dataset.action ?? ""))) })`);
   check(!ed.name && !ed.id && !ed.del, `catalog editor: no name/id input, no delete (${JSON.stringify(ed)})`);
   await snap("editor-catalog");
+  const noteField = await page.evaluate(`document.querySelector('#drawer textarea[data-field^="notes."]').dataset.field`);
+  await page.setField(`#drawer [data-field="${noteField}"]`, "typed before scope toggle");
+  await page.click(`#drawer [data-set-scope="out-of-scope"]`);
+  await page.click(`#drawer [data-set-scope="in-scope"]`);
+  const noteAfter = await page.evaluate(`document.querySelector('#drawer [data-field="${noteField}"]')?.value`);
+  check(noteAfter === "typed before scope toggle", `note survives scope toggle (${noteAfter})`);
+  await page.setField(`#drawer [data-field="${noteField}"]`, "");
   await page.click(`#drawer .seg[data-column="board-b-ga"] [data-set-status="done"]`);
   await page.click(`#drawer [data-action="save"]`);
   await ready(`document.querySelector('#drawer.open [data-action="edit"]')`);
@@ -172,6 +179,12 @@ export async function run({ page, baseUrl, goldenDir, update, fakeGithub }) {
   await page.click(`#drawer [data-action="edit"]`);
   await ready(`document.querySelector('#drawer [data-field="name"]')`);
   check((await page.evaluate(`document.querySelector('#drawer [data-field="name"]').value`)) === "Fn lock", "custom feature has editable name");
+  await page.setField('#drawer [data-field="name"]', "   ");
+  await page.click(`#drawer [data-action="save"]`);
+  await ready(`document.querySelector("#drawer .errors")`);
+  const editReq = await page.evaluate(`document.querySelector("#drawer .errors").textContent`);
+  check(editReq.includes("Title is required"), `edit: empty title message (${editReq})`);
+  check(fakeGithub.commits.length === 1, "edit: no commit for empty title");
   reset();
 
   console.log("batch");

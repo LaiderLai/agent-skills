@@ -11,7 +11,9 @@ description: Use when someone has a features.yaml feature catalog or feature tax
 (hierarchical sidebar, overview donuts per platform × phase, filters, drawer, in-browser
 editing, add feature, batch status / scope changes that commit through the GitHub API,
 version tags, HTML/CSV export), the `build.mjs` validator/builder and a GitHub Pages
-workflow. `scripts/` imports the catalog and installs the site.
+workflow. `scripts/` imports the catalog and installs the site. Each editor signs in
+with their own fine-grained GitHub token (only this repo, Contents: Read and write),
+which is stored in that browser's localStorage on that machine.
 Your job is the part that differs per project: **collect the project inputs, import the
 catalog losslessly, push to a dedicated branch, and hand over the GitHub settings
 steps.** Do not write your own UI, converter or workflow, and do not copy
@@ -42,7 +44,8 @@ the target repo, `$B` the deploy branch, `$WORK` a scratch directory
      `sha256`), and only the keys that apply: `repo` when the clone has an origin,
      `dirty: true` when the file has uncommitted changes, `behind` when the branch
      has a resolvable upstream (it is computed only with `--fetch`; absent after
-     `--fetch` = freshness unknown (no upstream) — say so). If `behind` > 0, tell the user the clone is N commits behind and **ask before pulling — never
+     `--fetch` = freshness unknown (no upstream) — say so). If `behind` > 0, tell
+     the user the clone is N commits behind and **ask before pulling — never
      pull yourself**. If `dirty: true`, report that the file has uncommitted changes
      (they are imported as-is and recorded).
    - **Target repo** (`$REPO`), a local clone of a GitHub repo. If the user only has a

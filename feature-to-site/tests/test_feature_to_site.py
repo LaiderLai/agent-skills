@@ -364,6 +364,20 @@ class ProjectTest(unittest.TestCase):
         ):
             self.assertEqual(make_project.parse_jira_url(self.SITE + path), want, path)
         self.assertEqual(make_project.parse_jira_url(self.SITE), (self.SITE + "/browse/", []))
+        dc = "https://jira.example.com/jira"
+        for path in ("/browse/PROJ", "/projects/PROJ/issues", "/browse/PROJ-3"):
+            self.assertEqual(make_project.parse_jira_url(dc + path), (dc + "/browse/", ["PROJ"]), path)
+
+    def test_jira_url_needs_scheme(self):
+        r = self.base("--jira-url", "example.atlassian.net/browse/PROJ")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("Jira URL must start with https://: example.atlassian.net/browse/PROJ", r.stderr)
+
+    def test_bad_jira_key(self):
+        for bad in ("1AB", "A", "PR-J", ""):
+            r = self.base("--jira-url", self.SITE, "--jira-key", bad)
+            self.assertEqual(r.returncode, 2, bad)
+            self.assertIn('invalid Jira key "%s"' % bad.upper(), r.stderr)
 
     def test_no_key_fails_then_key_fixes(self):
         r = self.base("--jira-url", self.SITE)

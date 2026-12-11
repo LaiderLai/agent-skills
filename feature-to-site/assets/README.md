@@ -65,7 +65,8 @@ features**; no feature can be deleted — use Out-of-scope instead.
 
 **In the browser (anyone with repo access):** open the site, click **Sign in to edit**
 and paste a fine-grained GitHub token (Repository access: only this repo;
-Permissions → Contents: Read and write). Saving commits straight to the deploy
+Permissions → Contents: Read and write). The token is stored in this browser's
+localStorage on this machine only. Saving commits straight to the deploy
 branch, live immediately for signed-in users; the read-only snapshot redeploys in
 1–2 minutes. Concurrent edits to different features merge automatically; editing
 the same feature concurrently is rejected.

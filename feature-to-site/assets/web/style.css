@@ -247,7 +247,6 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .table-wrap { overflow-x: auto; }
 table.matrix { width: 100%; border-collapse: separate; border-spacing: 0; }
 .matrix th, .matrix td { padding: 9px 10px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: middle; }
-.matrix thead { position: sticky; top: 56px; z-index: 2; }
 .matrix thead th { background: var(--surface-2); font-size: 12px; font-weight: 600; color: var(--muted); white-space: nowrap; }
 .matrix thead tr.groups th { text-align: center; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; border-bottom: 0; padding-bottom: 0; }
 .matrix th.st, .matrix td.st { text-align: center; width: 72px; }
@@ -393,42 +392,26 @@ body.exported .app-only { display: none !important; }
   .content { padding: 0; }
 }
 
-/* Status tones used by non-default status sets (requirement matrix). */
+/* Status tones (tone-* classes from STATUSES). */
 :root {
-  --tone-neutral: #5f6b7a; --tone-neutral-soft: #eceff3; --tone-neutral-bar: #8a94a6;
-  --tone-info: #1d5fbf; --tone-info-soft: #e3eefc; --tone-info-bar: #5b9bea;
   --tone-warn: #b33a00; --tone-warn-soft: #ffe9dd; --tone-warn-bar: #e8590c;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --tone-neutral: #b4bcc8; --tone-neutral-soft: #2b313a; --tone-neutral-bar: #6b7686;
-    --tone-info: #8ab8f5; --tone-info-soft: #1d2f4a; --tone-info-bar: #3f78c4;
     --tone-warn: #ffab7a; --tone-warn-soft: #4a2412; --tone-warn-bar: #d9531e;
   }
 }
 .pill.tone-yes, .count.tone-yes { background: var(--yes-soft); color: var(--yes); font-weight: 600; }
-.pill.tone-no, .count.tone-no { background: var(--no-soft); color: var(--no); font-weight: 600; }
 .pill.tone-open, .count.tone-open { background: var(--tbd-solid); color: var(--tbd); }
-.pill.tone-neutral, .count.tone-neutral { background: var(--tone-neutral-soft); color: var(--tone-neutral); font-weight: 600; }
-.pill.tone-info, .count.tone-info { background: var(--tone-info-soft); color: var(--tone-info); font-weight: 600; }
 .pill.tone-warn, .count.tone-warn { background: var(--tone-warn-soft); color: var(--tone-warn); font-weight: 600; }
 .seg button.on.tone-yes { background: var(--yes); color: #fff; }
-.seg button.on.tone-no { background: var(--no); color: #fff; }
 .seg button.on.tone-open { background: var(--tbd-solid); color: var(--tbd); }
-.seg button.on.tone-neutral { background: var(--tone-neutral); color: var(--surface); }
-.seg button.on.tone-info { background: var(--tone-info); color: var(--surface); }
 .seg button.on.tone-warn { background: var(--tone-warn); color: var(--surface); }
 .bar .tone-yes { background: var(--yes-bar); }
-.bar .tone-no { background: var(--no-bar); }
 .bar .tone-open { background: var(--tbd-bar); }
-.bar .tone-neutral { background: var(--tone-neutral-bar); }
-.bar .tone-info { background: var(--tone-info-bar); }
 .bar .tone-warn { background: var(--tone-warn-bar); }
 .stat.tone-yes .stat-num { color: var(--yes); }
-.stat.tone-no .stat-num { color: var(--no); }
 .stat.tone-open .stat-num { color: var(--tbd); }
-.stat.tone-neutral .stat-num { color: var(--tone-neutral); }
-.stat.tone-info .stat-num { color: var(--tone-info); }
 .stat.tone-warn .stat-num { color: var(--tone-warn); }
 
 /* ---------- feature table ---------- */

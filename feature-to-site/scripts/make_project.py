@@ -21,7 +21,12 @@ def platform_id(name):
 
 def parse_jira_url(url):
     parts = urlsplit(url)
-    browse = "%s://%s/browse/" % (parts.scheme, parts.netloc)
+    if parts.scheme not in ("http", "https") or not parts.netloc:
+        fail("Jira URL must start with https://: %s" % url)
+    m = re.match(r"(.*?)/(?:browse|projects)(?:/|$)", parts.path)
+    context = m.group(1) if m else parts.path.rstrip("/")
+    context = re.sub(r"/jira/software(?:/c)?$", "", context)
+    browse = "%s://%s%s/browse/" % (parts.scheme, parts.netloc, context)
     found = []
     for m in re.finditer(r"/(?:browse|projects)/(%s)(?=$|[/-])" % KEY, parts.path):
         found.append(m.group(1))
@@ -60,7 +65,11 @@ def main():
     out = {"title": "%s Feature table" % a.name.upper()}
     if a.jira_url:
         browse, keys = parse_jira_url(a.jira_url)
-        keys = list(dict.fromkeys(keys + [k.upper() for k in a.jira_key]))
+        extra = [k.upper() for k in a.jira_key]
+        for k in extra:
+            if not re.match(r"^%s$" % KEY, k):
+                fail('invalid Jira key "%s"; expected letters/digits starting with a letter, e.g. PROJ' % k)
+        keys = list(dict.fromkeys(keys + extra))
         if not keys:
             fail("no Jira project key in %s; pass --jira-key" % a.jira_url)
         out["jira_url"] = browse

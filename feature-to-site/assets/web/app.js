@@ -527,7 +527,7 @@ function renderSidebar(parts) {
 
 // ---------------------------------------------------------------- overview
 
-const TONE_BAR = { yes: "var(--yes-bar)", no: "var(--no-bar)", open: "var(--tbd-bar)", neutral: "var(--tone-neutral-bar)", info: "var(--tone-info-bar)", warn: "var(--tone-warn-bar)" };
+const TONE_BAR = { yes: "var(--yes-bar)", open: "var(--tbd-bar)", warn: "var(--tone-warn-bar)" };
 
 function donut(c, size = 92) {
   const total = c.total || 1;
@@ -1009,6 +1009,10 @@ async function saveDraft() {
       renderDrawer(draft.key);
       return;
     }
+  } else if (data.custom && !String(data.name ?? "").trim()) {
+    draft.errors = ["Title is required"];
+    renderDrawer(draft.key);
+    return;
   }
   state.saving = true;
   draft.errors = null;
@@ -1081,7 +1085,7 @@ function renderBatchBar() {
       .map((c) => `<option value="${c.id}" ${c.id === target ? "selected" : ""}>${esc(columnTitle(c))}</option>`)
       .join("")}</select></label>
     <span class="seg">${batchValues(target).map(
-      (v) => `<button type="button" data-batch-value="${esc(v)}" class="${target === BATCH_SCOPE ? "" : statusInfo(v).cls} ${v === value ? "on" : ""}">${esc(batchValueLabel(target, v))}</button>`,
+      (v) => `<button type="button" data-batch-value="${esc(v)}" class="${[target === BATCH_SCOPE ? "" : statusInfo(v).cls, v === value ? "on" : ""].filter(Boolean).join(" ")}">${esc(batchValueLabel(target, v))}</button>`,
     ).join("")}</span>
     <textarea id="batch-note" rows="1" placeholder="Meeting note (optional) — added to the notes of every changed feature">${esc(state.batch.note)}</textarea>
     <button class="btn" data-action="batch-clear">Cancel</button>
