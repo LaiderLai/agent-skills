@@ -281,6 +281,26 @@ export async function run({ page, baseUrl, goldenDir, update, fakeGithub }) {
   await page.waitFor(`!document.querySelector("#sync-confirm")`);
   check(fakeGithub.commits.length === 0, "nothing to sync: no commit");
 
+  await page.click(`[data-sync="board-a-fc"]`);
+  await page.waitFor(`document.querySelector("#sync-confirm")`);
+  const syncLabel = await page.evaluate(`document.querySelector('#sync-confirm [data-action="sync-confirm"]').textContent.trim()`);
+  check(syncLabel === "Sync & save 1", `sync confirm label (${syncLabel})`);
+  const sysPath = [...fakeGithub.files.keys()].find((k) => k.endsWith("A.01-system.yaml"));
+  const sysText = fakeGithub.files.get(sysPath);
+  const hw = sysText.indexOf("id: hardware-watchdog\n");
+  const hwEnd = sysText.indexOf("board-a-ea:", hw);
+  const indent = sysText.slice(sysText.lastIndexOf("\n", hwEnd) + 1, hwEnd);
+  fakeGithub.files.set(sysPath, sysText.slice(0, hwEnd) + "board-a-fc: done\n" + indent + sysText.slice(hwEnd));
+  check(/board-a-fc: done/.test(fakeGithub.files.get(sysPath).slice(hw)), "simulated concurrent save of hardware-watchdog board-a-fc");
+  await page.click(`#sync-confirm [data-action="sync-confirm"]`);
+  await page.waitFor(`!document.querySelector("#sync-error")?.hidden`);
+  const conflictText = await page.evaluate(`document.querySelector("#sync-error").textContent`);
+  check(conflictText.includes("Changed by someone else meanwhile") && conflictText.includes("hardware-watchdog"), `sync conflict error (${conflictText})`);
+  check(fakeGithub.commits.length === 0, "sync conflict: no commit");
+  await page.click(`#sync-confirm [data-action="sync-cancel"]`);
+  await page.waitFor(`!document.querySelector("#sync-confirm")`);
+  reset();
+
   console.log("branch with a slash");
   await open("#/g/A.1?open=hardware-watchdog");
   await ready(`document.querySelector("#source-badge.live") && document.querySelector("#drawer.open h2")`);

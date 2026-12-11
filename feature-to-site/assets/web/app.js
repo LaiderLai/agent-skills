@@ -1227,6 +1227,10 @@ function openSyncConfirm(toColumnId) {
     toast("Save or cancel the feature you are editing first, then sync", "error");
     return;
   }
+  if (state.saving) {
+    toast("Wait for the current save to finish, then sync", "error");
+    return;
+  }
   const p = syncPreview(toColumnId);
   const name = (id) => state.index.get(id)?.feature.name ?? id;
   const n = p.set.length;
@@ -1246,7 +1250,7 @@ function openSyncConfirm(toColumnId) {
     </div>
     <div class="dlg-foot">
       <button class="btn" value="cancel" formnovalidate data-action="sync-cancel">${n ? "Cancel" : "Close"}</button>
-      ${n ? `<button class="btn btn-primary" value="confirm" data-action="sync-confirm">Save ${n} change(s)</button>` : ""}
+      ${n ? `<button class="btn btn-primary" value="confirm" data-action="sync-confirm">Sync &amp; save ${n}</button>` : ""}
     </div></form>`;
   dialog.showModal();
   let saving = false;
@@ -1278,7 +1282,7 @@ function openSyncConfirm(toColumnId) {
       box.hidden = false;
       box.textContent = e instanceof ConflictError ? `${e.message} Nothing was saved — reload and try again.` : (e.errors ?? [e.message]).join("; ");
       button.disabled = back.disabled = false;
-      button.textContent = `Save ${n} change(s)`;
+      button.textContent = `Sync & save ${n}`;
     }
   });
 }
@@ -1287,7 +1291,18 @@ function openSyncConfirm(toColumnId) {
 async function saveSync(p) {
   const changes = p.files
     .filter((f) => f.set.length)
-    .map(({ file }) => ({ file, apply: (latest) => syncPhase(latest, p.from.id, p.to.id).doc }));
+    .map(({ file, set }) => ({
+      file,
+      apply: (latest) => {
+        const now = syncPhase(latest, p.from.id, p.to.id);
+        const key = (list) => list.map((x) => `${x.id}:${x.from}`);
+        const before = new Set(key(set));
+        const after = new Set(key(now.set));
+        const differs = [...new Set([...before, ...after].filter((k) => !(before.has(k) && after.has(k))).map((k) => k.split(":")[0]))];
+        if (differs.length) throw new ConflictError(`Changed by someone else meanwhile: ${differs.join(", ")}.`);
+        return now.doc;
+      },
+    }));
   return commitFiles(changes, syncCommitMessage(platformName(p.to.platform), p.to.name, p.from.name, p.set.length));
 }
 
