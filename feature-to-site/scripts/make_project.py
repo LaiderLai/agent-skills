@@ -3,9 +3,11 @@
 import argparse
 import re
 import sys
+from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-import yaml
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from convert_features import dump  # noqa: E402  (same canonical, yamllint-clean YAML style)
 
 KEY = r"[A-Z][A-Z0-9]+"
 
@@ -76,7 +78,7 @@ def main():
         out["jira_projects"] = keys
     out["repository"] = {"name": a.repo, "branch": a.branch}
     out["platforms"] = platforms
-    yaml.safe_dump(out, sys.stdout, sort_keys=False, allow_unicode=True)
+    sys.stdout.write(dump(out))
 
 
 if __name__ == "__main__":

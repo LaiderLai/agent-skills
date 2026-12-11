@@ -399,6 +399,12 @@ class ProjectTest(unittest.TestCase):
         self.assertNotIn("jira_url", d)
         self.assertNotIn("jira_projects", d)
 
+    def test_lists_are_indented(self):
+        # yamllint's default `indentation` rule wants list items indented under their key.
+        out = self.base("--platform", "Board B", "--jira-url", self.SITE + "/browse/PROJ").stdout
+        self.assertIn("jira_projects:\n  - PROJ\n", out)
+        self.assertIn("platforms:\n  - id: board-a\n    name: Board A\n  - id: board-b\n", out)
+
     def test_key_without_url(self):
         self.assertEqual(self.base("--jira-key", "PROJ").returncode, 2)
 
