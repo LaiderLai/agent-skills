@@ -607,8 +607,8 @@ function viewOverview() {
     <div class="grid stats">
       <a class="card stat open" href="#/search?status=notdone">
         <div class="stat-num">${notDone(c)}</div>
-        <div class="stat-label">Not done</div>
-        <div class="stat-sub">In-scope features not DONE</div>
+        <div class="stat-label">Open items</div>
+        <div class="stat-sub">In scope, not DONE on ${esc(columnTitle(focus))}</div>
       </a>
       <a class="card stat resolved" href="#/search?status=done">
         <div class="stat-num">${donePct(c)}<small>%</small></div>
@@ -616,14 +616,14 @@ function viewOverview() {
         <div class="stat-sub">${c.done} of ${c.total} in scope</div>
       </a>
       <a class="card stat" href="#/search?scope=out-of-scope">
-        <div class="stat-num">${out}</div>
-        <div class="stat-label">Out-of-scope</div>
-        <div class="stat-sub">${c.total} in scope</div>
+        <div class="stat-num">${c.total}</div>
+        <div class="stat-label">Scope</div>
+        <div class="stat-sub">In scope ${c.total} · Out-of-scope ${out}</div>
       </a>
       <a class="card stat" href="#/search?checkbox=has&scope=in-scope">
         <div class="stat-num">${cov.pct}<small>%</small></div>
         <div class="stat-label">Checkbox coverage</div>
-        <div class="stat-sub">${cov.with} of ${cov.total} in scope</div>
+        <div class="stat-sub">Checkbox: ${cov.with} ÷ ${cov.total} (${cov.pct}%)</div>
       </a>
     </div>
     <div class="grid platforms">${platformCards}</div>
@@ -901,8 +901,10 @@ function featureView({ file, groupId, feature }) {
 
 function groupView({ file, group }) {
   const all = featuresUnder(group.id);
-  return `${drawerHead(group.id, groupTitle(group), `<span class="tag">${esc(group.id)}</span><span class="tag">${all.length} feature(s)</span>`)}
+  return `${drawerHead(group.id, groupTitle(group), `<span class="tag">${all.length} feature(s)</span>`)}
     <div class="drawer-body">
+      <div class="field-label">Catalog id</div>
+      <div class="prose"><code>${esc(group.catalog_id ?? "—")}</code></div>
       <div class="field-label">Description</div>
       <div class="prose">${linkify(group.description ?? "") || `<span class="muted">—</span>`}</div>
       <div class="hint">Categories and sub-categories come from the upstream features.yaml.</div>
@@ -943,15 +945,19 @@ function featureEditor() {
     ? `<div class="form-row"><label>Title *</label><input data-field="name" value="${esc(data.name)}"></div>
       <div class="form-row"><label>Description</label><textarea data-field="description" rows="2">${esc(data.description ?? "")}</textarea></div>
       <div class="form-row"><label>Checkbox manifest id</label><input data-field="checkbox" value="${esc(data.checkbox ?? "")}" placeholder="Empty = not supported"></div>`
-    : "";
+    : `<div class="field-label">Title</div><div class="prose">${esc(data.name)}</div>
+      ${data.description ? `<div class="field-label">Description</div><div class="prose">${linkify(data.description)}</div>` : ""}
+      <div class="field-label">Checkbox</div>
+      <div class="prose${data.checkbox ? "" : " muted"}">${esc(data.checkbox || checkboxLabel(data.checkbox))}</div>`;
+  const out = isOut(data);
   return `${drawerHead(groupId, `Edit ${data.name}`, featureTags(data))}
     <div class="drawer-body">
       ${errorsHtml()}
       ${custom}
       <div class="field-label">Scope</div>
       <div class="seg" data-scope>${SCOPES.map((s) => `<button type="button" data-set-scope="${s.id}" class="${scopeOf(data) === s.id ? "on" : ""}">${esc(s.label)}</button>`).join("")}</div>
-      <div class="field-label">Status</div>
-      <div class="status-grid">${statusHtml}</div>
+      ${out ? `<div class="hint">Out-of-scope: statuses are kept but ignored.</div>` : `<div class="field-label">Status</div>
+      <div class="status-grid">${statusHtml}</div>`}
       <div class="field-label">Notes & evidence</div>
       ${notes}
       <div class="hint">Saving commits directly to <code>${esc(repo().name)}@${esc(repo().branch)}</code>.</div>
@@ -996,7 +1002,7 @@ async function saveDraft() {
     data.id = String(data.id ?? "").trim();
     const errors = [];
     if (!String(data.name).trim()) errors.push("Title is required");
-    if (!data.id) errors.push("ID is required (the title gives no usable id; type one)");
+    if (!/^[a-z0-9][a-z0-9-]*$/.test(data.id)) errors.push('id is required (letters a-z, digits, "-")');
     else if (state.index.has(data.id)) errors.push(`id "${data.id}" already exists`);
     if (errors.length) {
       draft.errors = errors;
@@ -1013,7 +1019,7 @@ async function saveDraft() {
       const file = state.groups.get(draft.groupId).file;
       const taken = new Set([...state.index].filter(([, x]) => x.file !== file).map(([id]) => id));
       const fields = { id: data.id, name: data.name, description: data.description || undefined, checkbox: data.checkbox || undefined };
-      info = await commit(file, (doc) => addFeature(doc, draft.groupId, fields, taken), `feature-table: add ${data.id} ${data.name}`);
+      info = await commit(file, (doc) => addFeature(doc, draft.groupId, fields, taken), `feature-table: add ${data.id} to ${draft.groupId}`);
     } else {
       const original = findFeature(draft.file.base, data.id)?.feature;
       info = await commit(
@@ -1025,7 +1031,7 @@ async function saveDraft() {
           hit.group.features[hit.group.features.indexOf(hit.feature)] = data;
           return doc;
         },
-        `feature-table: update ${data.id} ${data.name}`,
+        `feature-table: edit ${data.id}`,
       );
     }
     state.saving = false;
@@ -1505,7 +1511,7 @@ document.addEventListener("click", (event) => {
     if (setScope.dataset.setScope === "in-scope") delete state.draft.data.scope;
     else state.draft.data.scope = setScope.dataset.setScope;
     state.draft.dirty = true;
-    for (const button of setScope.parentElement.children) button.classList.toggle("on", button === setScope);
+    renderDrawer(state.draft.key);
     return;
   }
 

@@ -2,7 +2,7 @@
 import { check, sleep } from "./cdp.mjs";
 import { snapshot } from "./snapshot.mjs";
 
-export async function run({ page, baseUrl, goldenDir, update }) {
+export async function run({ page, baseUrl, goldenDir, update, fakeGithub }) {
   const snap = (name) => snapshot(page, name, goldenDir, update);
   const ready = (extra = "true") => page.waitFor(`document.querySelector("#content .loading") === null && document.querySelector("#content > *") && ${extra}`);
   const open = async (hash) => {
@@ -18,6 +18,17 @@ export async function run({ page, baseUrl, goldenDir, update }) {
   await open("#/");
   await ready(`document.querySelector("#sidebar .nav-section")`);
   noErrors("overview");
+  await snap("overview");
+  const cards = await page.evaluate(`document.querySelector("#content .stats").innerText`);
+  check(/In scope 9 · Out-of-scope 1/.test(cards), `scope card text (${cards})`);
+  check(/Checkbox: 2 ÷ 9 \(22%\)/.test(cards), `checkbox card text (${cards})`);
+  const focusNow = await page.evaluate(`document.querySelector(".donut.focused")?.dataset.focus`);
+  check(focusNow === "board-b-ea", `focus column is the last column with any status (${focusNow})`);
+  await page.click(`[data-focus="board-a-ea"]`);
+  await ready(`document.querySelector('.donut.focused[data-focus="board-a-ea"]')`);
+  await snap("overview-focus-board-a-ea");
+  await page.click(`[data-focus="board-b-ea"]`);
+  await ready(`document.querySelector('.donut.focused[data-focus="board-b-ea"]')`);
 
   const sections = await page.evaluate(`[...document.querySelectorAll("#sidebar .nav-section")].map((s) => s.dataset.section)`);
   check(JSON.stringify(sections) === JSON.stringify(["A", "B"]), `sidebar sections in order A, B (${sections})`);
@@ -65,8 +76,15 @@ export async function run({ page, baseUrl, goldenDir, update }) {
 
   await open("#/g/A.1?open=hardware-watchdog");
   await ready(`document.querySelector("#drawer.open h2")`);
+  const jira = await page.evaluate(`Boolean(document.querySelector('#drawer a[href*="PROJ-12"]'))`);
+  check(jira, "drawer links PROJ-12");
+  await snap("drawer-hardware-watchdog");
   await open("#/g/A.10?open=A.10.1");
   await ready(`document.querySelector("#drawer.open h2")`);
+  const gtitle = await page.evaluate(`document.querySelector("#drawer h2").textContent`);
+  check(gtitle === "A.10.1 · Keyboard keys", `group drawer title (${gtitle})`);
+  const gbody = await page.evaluate(`document.querySelector("#drawer .drawer-body").textContent`);
+  check(gbody.includes("keyboard-keys") && !(await page.evaluate(`Boolean(document.querySelector("#drawer [data-action=edit]"))`)), `group drawer shows catalog id, read-only`);
   noErrors("drawer");
 
   console.log("live mode (signed in, fake GitHub)");
@@ -75,6 +93,65 @@ export async function run({ page, baseUrl, goldenDir, update }) {
   await ready(`document.querySelector("#source-badge.live") && document.querySelector('[data-group="A.10.1"] tr[data-open="caps-lock"]')`);
   const liveBlocks = await page.evaluate(`[...document.querySelectorAll("#content [data-group]")].map((b) => b.dataset.group)`);
   check(JSON.stringify(liveBlocks) === JSON.stringify(["A.10", "A.10.1", "A.10.2"]), `live data: A.10 blocks (${liveBlocks})`);
+  check(await page.evaluate(`Boolean([...document.querySelectorAll("#content a.btn")].find((a) => a.textContent.includes("Add feature") && decodeURIComponent(a.getAttribute("href")).includes("open=new:A.10")))`), "＋ Add feature button on group page");
+
+  const original = new Map(fakeGithub.files);
+  const file = (suffix) => [...fakeGithub.files].find(([p]) => p.endsWith(suffix))[1];
+  const reset = () => {
+    fakeGithub.commits.length = 0;
+    fakeGithub.files.clear();
+    for (const [p, t] of original) fakeGithub.files.set(p, t);
+  };
+
+  await open("#/g/A.1?open=hardware-watchdog");
+  await ready(`document.querySelector("#source-badge.live") && document.querySelector('#drawer.open [data-action="edit"]')`);
+  await page.click(`#drawer [data-action="edit"]`);
+  await ready(`document.querySelector('#drawer [data-set-scope]')`);
+  const ed = await page.evaluate(`({ name: Boolean(document.querySelector('#drawer [data-field="name"]')), id: Boolean(document.querySelector('#drawer [data-field="id"]')),
+    del: [...document.querySelectorAll("#drawer button, #drawer a")].some((b) => /delete/i.test(b.textContent + (b.dataset.action ?? ""))) })`);
+  check(!ed.name && !ed.id && !ed.del, `catalog editor: no name/id input, no delete (${JSON.stringify(ed)})`);
+  await snap("editor-catalog");
+  await page.click(`#drawer .seg[data-column="board-b-ga"] [data-set-status="done"]`);
+  await page.click(`#drawer [data-action="save"]`);
+  await ready(`document.querySelector('#drawer.open [data-action="edit"]')`);
+  check(fakeGithub.commits.length === 1, "edit created one commit");
+  check(fakeGithub.commits[0].message === "feature-table: edit hardware-watchdog", `edit commit message (${fakeGithub.commits[0].message})`);
+  check(/board-b-ga: done/.test(file("A.01-system.yaml")), "repo file has board-b-ga: done");
+  reset();
+
+  await open("#/g/A.10?open=new:A.10");
+  await ready(`document.querySelector("#source-badge.live") && document.querySelector('#drawer [data-field="name"]')`);
+  const opts = await page.evaluate(`[...document.querySelectorAll('#drawer [data-field="group"] option')].map((o) => o.textContent.trim())`);
+  check(opts.includes("A.10.1 · Keyboard keys") && opts.includes("A.9.1 · Board one") && opts.includes("B.1 · Display"), `group options list categories and sub-categories (${opts})`);
+  await snap("add-form");
+  await page.setField('#drawer [data-field="name"]', "\u89f8\u63a7\u677f");
+  const emptyId = await page.evaluate(`document.querySelector('#drawer [data-field="id"]').value`);
+  check(emptyId === "", `non-ASCII title leaves id empty (${emptyId})`);
+  await page.click(`#drawer [data-action="save"]`);
+  await ready(`document.querySelector("#drawer .errors")`);
+  const req = await page.evaluate(`document.querySelector("#drawer .errors").textContent`);
+  check(req.includes('id is required (letters a-z, digits, "-")'), `required message (${req})`);
+  await page.setField('#drawer [data-field="name"]', "Caps lock");
+  check((await page.evaluate(`document.querySelector('#drawer [data-field="id"]').value`)) === "caps-lock", "slugified id caps-lock");
+  await page.click(`#drawer [data-action="save"]`);
+  await ready(`document.querySelector("#drawer .errors")?.textContent.includes("already exists")`);
+  const dup = await page.evaluate(`document.querySelector("#drawer .errors").textContent`);
+  check(dup.includes('id "caps-lock" already exists'), `duplicate message (${dup})`);
+  check(fakeGithub.commits.length === 0, "no commit for invalid add");
+
+  await page.setField('#drawer [data-field="group"]', "A.10.1", "change");
+  await page.setField('#drawer [data-field="name"]', "Fn lock");
+  await page.click(`#drawer [data-action="save"]`);
+  await ready(`document.querySelector('#drawer.open [data-action="edit"]')`);
+  check(fakeGithub.commits.length === 1 && fakeGithub.commits[0].message === "feature-table: add fn-lock to A.10.1", `add commit message (${fakeGithub.commits[0]?.message})`);
+  const text = file("A.10-input-device.yaml");
+  const kk = text.slice(text.indexOf("catalog_id: keyboard-keys"), text.indexOf("catalog_id: special-keys"));
+  check(/- id: fn-lock\n\s+name: Fn lock\n\s+custom: true\n/.test(kk), `fn-lock entry with custom: true under keyboard-keys\n${text}`);
+  await page.click(`#drawer [data-action="edit"]`);
+  await ready(`document.querySelector('#drawer [data-field="name"]')`);
+  check((await page.evaluate(`document.querySelector('#drawer [data-field="name"]').value`)) === "Fn lock", "custom feature has editable name");
+  reset();
+
   await page.evaluate(`localStorage.removeItem("featureTable.settings")`);
   noErrors("live");
 }
