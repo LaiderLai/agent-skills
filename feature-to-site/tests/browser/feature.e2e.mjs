@@ -20,6 +20,7 @@ export async function run({ page, baseUrl, goldenDir, update, fakeGithub }) {
   await ready(`document.querySelector("#sidebar .nav-section")`);
   noErrors("overview");
   await snap("overview");
+  check(!(await page.evaluate(`Boolean(document.querySelector("[data-sync]"))`)), "snapshot mode: no sync buttons");
   // Top-bar menus: light text on the dark top bar, also inside the opened option list.
   const menu = await page.evaluate(`[...document.querySelectorAll("#focus-column option, #version-select option")].map((o) => { const s = getComputedStyle(o); return s.color + " on " + s.backgroundColor; })`);
   check(menu.length > 0 && menu.every((c) => c.startsWith("rgb(255, 255, 255) on rgb(")), `top-bar menu options are white on dark (${[...new Set(menu)]})`);
@@ -234,6 +235,51 @@ export async function run({ page, baseUrl, goldenDir, update, fakeGithub }) {
   await page.waitFor(`/Saved 1 change/.test(document.querySelector("#toasts")?.textContent ?? "")`);
   check(fakeGithub.commits.length === 2 && Object.keys(fakeGithub.commits[1].changes).length === 1, "status batch: one commit, one file");
   reset();
+
+  console.log("phase sync");
+  await open("#/");
+  await ready(`document.querySelector("#source-badge.live") && document.querySelector("[data-sync]")`);
+  const syncButtons = await page.evaluate(`[...document.querySelectorAll("[data-sync]")].map((b) => b.dataset.sync + "=" + b.textContent.trim())`);
+  check(
+    JSON.stringify(syncButtons) === JSON.stringify(["board-a-fc=\u21d0 Sync from EA", "board-a-ga=\u21d0 Sync from FC", "board-b-fc=\u21d0 Sync from EA", "board-b-ga=\u21d0 Sync from FC"]),
+    `sync buttons under FC and GA only (${syncButtons})`,
+  );
+  const focusBefore = await page.evaluate(`document.querySelector(".donut.focused")?.dataset.focus`);
+  const syncText = () => page.evaluate(`document.querySelector("#sync-confirm").textContent.replace(/\\s+/g, " ")`);
+  await page.click(`[data-sync="board-b-fc"]`);
+  await page.waitFor(`document.querySelector("#sync-confirm")`);
+  const focusAfter = await page.evaluate(`document.querySelector(".donut.focused")?.dataset.focus`);
+  check(focusAfter === focusBefore, `sync button does not change focus (${focusBefore} -> ${focusAfter})`);
+  let st = await syncText();
+  check(st.includes("Sync Board B \u00b7 FC from EA") && st.includes("Will set: 1") && st.includes("Boot to shell") && st.includes("EA not set (left as is): 8") && st.includes("Out-of-scope (skipped): 1"), `board-b-fc sync dialog (${st})`);
+  await snap("sync-confirm");
+  const touchpadBefore = [...fakeGithub.files.values()].find((x) => x.includes("id: touchpad\n"));
+  await page.click(`#sync-confirm [data-action="sync-confirm"]`);
+  await page.waitFor(`/Synced 1/.test(document.querySelector("#toasts")?.textContent ?? "")`);
+  check(fakeGithub.commits.length === 1, "sync: one commit");
+  check(fakeGithub.commits[0].message === "feature-table: sync Board B \u00b7 FC from EA for 1 feature", `sync commit message (${fakeGithub.commits[0].message})`);
+  check(/board-b-fc: in-progress/.test(file("A.01-system.yaml")), "repo file has board-b-fc: in-progress");
+  check([...fakeGithub.files.values()].includes(touchpadBefore), "touchpad file unchanged");
+  reset();
+
+  await open("#/");
+  await ready(`document.querySelector("#source-badge.live") && document.querySelector("[data-sync]")`);
+  await page.click(`[data-sync="board-a-fc"]`);
+  await page.waitFor(`document.querySelector("#sync-confirm")`);
+  st = await syncText();
+  check(st.includes("Already equal: 1") && st.includes("Will set: 1") && st.includes("Hardware watchdog") && st.includes("Out-of-scope (skipped): 1"), `board-a-fc sync dialog (${st})`);
+  await page.click(`#sync-confirm [data-action="sync-cancel"]`);
+  await page.waitFor(`!document.querySelector("#sync-confirm")`);
+  check(fakeGithub.commits.length === 0, "sync cancel: no commit");
+
+  await page.click(`[data-sync="board-a-ga"]`);
+  await page.waitFor(`document.querySelector("#sync-confirm")`);
+  st = await syncText();
+  const syncBtns = await page.evaluate(`[...document.querySelectorAll("#sync-confirm button")].map((b) => b.textContent.trim())`);
+  check(st.includes("Nothing to change.") && JSON.stringify(syncBtns) === JSON.stringify(["Close"]), `nothing to sync: only Close (${st} / ${syncBtns})`);
+  await page.click(`#sync-confirm [data-action="sync-cancel"]`);
+  await page.waitFor(`!document.querySelector("#sync-confirm")`);
+  check(fakeGithub.commits.length === 0, "nothing to sync: no commit");
 
   console.log("branch with a slash");
   await open("#/g/A.1?open=hardware-watchdog");

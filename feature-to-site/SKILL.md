@@ -9,7 +9,8 @@ description: Use when someone has a features.yaml feature catalog or feature tax
 
 `assets/` holds a finished, tested site for one project's feature table: static web UI
 (hierarchical sidebar, overview donuts per platform × phase, filters, drawer, in-browser
-editing, add feature, batch status / scope changes that commit through the GitHub API,
+editing, add feature, batch status / scope changes and "Sync from EA/FC" on the overview
+(copy the previous phase's statuses onto FC/GA) that commit through the GitHub API,
 version tags, HTML/CSV export), the `build.mjs` validator/builder and a GitHub Pages
 workflow. `scripts/` imports the catalog and installs the site. Each editor signs in
 with their own fine-grained GitHub token (only this repo, Contents: Read and write),

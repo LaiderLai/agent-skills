@@ -10,8 +10,10 @@ import {
   applyBatch,
   sameFeature,
   batchCommitMessage,
+  syncPhase,
+  syncCommitMessage,
 } from "./model.js";
-import { STATUSES, SCOPES, columnsOf, noteKeysOf, scopeOf, statusInfo, tally, donePct, checkboxLabel, checkboxCoverage, displayCode, compareCodes } from "./template.js";
+import { PHASES, STATUSES, SCOPES, columnsOf, noteKeysOf, scopeOf, statusInfo, tally, donePct, checkboxLabel, checkboxCoverage, displayCode, compareCodes } from "./template.js";
 
 const DEFAULT_REPO = { name: "", branch: "main", path: "feature-table/data", tag_prefix: "feature-table/" };
 const LS = "featureTable.";
@@ -563,7 +565,7 @@ function viewOverview() {
             return `<div class="donut ${col.id === state.focus ? "focused" : ""}" data-focus="${col.id}" title="Focus on ${esc(columnTitle(col))}">
               ${donut(cc)}
               <span class="donut-name">${esc(col.name)}</span>
-              <span class="hint">No ${cc.values.no} · In progress ${cc.values["in-progress"]} · not set ${cc.unset}</span>
+              <span class="hint">No ${cc.values.no} · In progress ${cc.values["in-progress"]} · not set ${cc.unset}</span>${canEdit() && prevColumn(col) ? `<button type="button" class="btn sync-btn" data-sync="${col.id}">⇐ Sync from ${esc(prevColumn(col).name)}</button>` : ""}
             </div>`;
           })
           .join("")}</div>
@@ -1204,6 +1206,91 @@ async function saveBatch(p) {
   return commitFiles(changes, batchCommitMessage(batchTargetTitle(p.target), batchValueLabel(p.target, p.value), p.changed.length));
 }
 
+// ---------------------------------------------------------------- phase sync
+
+/** The same platform's column one phase earlier, or null for the first phase. */
+function prevColumn(col) {
+  const i = PHASES.findIndex((ph) => ph.id === col.phase);
+  return i > 0 ? columnOf(`${col.platform}-${PHASES[i - 1].id}`) ?? null : null;
+}
+
+function syncPreview(toColumnId) {
+  const to = columnOf(toColumnId);
+  const from = prevColumn(to);
+  const files = state.files.map((file) => ({ file, ...syncPhase(file.doc, from.id, to.id) }));
+  const all = (key) => files.flatMap((f) => f[key]);
+  return { to, from, files, set: all("set"), overwritten: all("overwritten"), unchanged: all("unchanged"), sourceUnset: all("sourceUnset"), outOfScope: all("outOfScope") };
+}
+
+function openSyncConfirm(toColumnId) {
+  if (state.draft) {
+    toast("Save or cancel the feature you are editing first, then sync", "error");
+    return;
+  }
+  const p = syncPreview(toColumnId);
+  const name = (id) => state.index.get(id)?.feature.name ?? id;
+  const n = p.set.length;
+  const dialog = $("#dialog");
+  dialog.innerHTML = `<form method="dialog" id="sync-confirm">
+    <div class="dlg-head"><h2>Sync ${esc(platformName(p.to.platform))} · ${esc(p.to.name)} from ${esc(p.from.name)}</h2></div>
+    <div class="dlg-body">
+      ${n ? "" : `<p style="margin-top:0">Nothing to change.</p>`}
+      <ul class="hint">
+        <li>Will set: ${n}${n ? ` — ${esc(p.set.map((x) => name(x.id)).join(", "))}` : ""}</li>
+        <li>Overwrites a different value: ${p.overwritten.length}${p.overwritten.length ? `<ul>${p.overwritten.map((x) => `<li>${esc(name(x.id))}: ${esc(statusLabel(x.from))} → ${esc(statusLabel(x.to))}</li>`).join("")}</ul>` : ""}</li>
+        <li>Already equal: ${p.unchanged.length}</li>
+        <li>${esc(p.from.name)} not set (left as is): ${p.sourceUnset.length}</li>
+        <li>Out-of-scope (skipped): ${p.outOfScope.length}</li>
+      </ul>
+      <div class="errors" id="sync-error" hidden></div>
+    </div>
+    <div class="dlg-foot">
+      <button class="btn" value="cancel" formnovalidate data-action="sync-cancel">${n ? "Cancel" : "Close"}</button>
+      ${n ? `<button class="btn btn-primary" value="confirm" data-action="sync-confirm">Save ${n} change(s)</button>` : ""}
+    </div></form>`;
+  dialog.showModal();
+  let saving = false;
+  dialog.oncancel = (event) => {
+    if (saving) event.preventDefault();
+  };
+  dialog.onclose = () => {
+    dialog.onclose = null;
+    if ($("#sync-confirm")) dialog.innerHTML = "";
+  };
+  $("#sync-confirm").addEventListener("submit", async (event) => {
+    if (event.submitter?.value !== "confirm") return;
+    event.preventDefault();
+    const button = event.submitter;
+    const back = $('#sync-confirm button[value="cancel"]');
+    saving = state.saving = true;
+    button.disabled = back.disabled = true;
+    button.textContent = "Saving…";
+    try {
+      const info = await saveSync(p);
+      saving = state.saving = false;
+      dialog.oncancel = null;
+      dialog.close();
+      toast(`Synced ${n} feature(s) · <a href="${esc(info.html_url)}" target="_blank" rel="noopener">${esc(info.sha.slice(0, 7))}</a>`);
+      render();
+    } catch (e) {
+      saving = state.saving = false;
+      const box = $("#sync-error");
+      box.hidden = false;
+      box.textContent = e instanceof ConflictError ? `${e.message} Nothing was saved — reload and try again.` : (e.errors ?? [e.message]).join("; ");
+      button.disabled = back.disabled = false;
+      button.textContent = `Save ${n} change(s)`;
+    }
+  });
+}
+
+/** One commit; each touched file is re-synced on its latest copy. */
+async function saveSync(p) {
+  const changes = p.files
+    .filter((f) => f.set.length)
+    .map(({ file }) => ({ file, apply: (latest) => syncPhase(latest, p.from.id, p.to.id).doc }));
+  return commitFiles(changes, syncCommitMessage(platformName(p.to.platform), p.to.name, p.from.name, p.set.length));
+}
+
 // ---------------------------------------------------------------- settings dialog
 
 function openSettings() {
@@ -1439,6 +1526,11 @@ document.addEventListener("click", (event) => {
   const target = event.target;
   const action = target.closest("[data-action]")?.dataset.action;
   if (action === "close-drawer") return closeDrawer();
+  const sync = target.closest("[data-sync]");
+  if (sync) {
+    event.stopPropagation();
+    return openSyncConfirm(sync.dataset.sync);
+  }
 
   const pick = target.closest("input[data-select]");
   if (pick) {

@@ -99,6 +99,13 @@ A version is an annotated tag `feature-table/<version>`. Create one from
 `…/?v=<version>`. Versions are read-only. Deleting a tag does not redeploy:
 run the workflow manually afterwards.
 
+## Sync a phase
+
+When signed in, **⇐ Sync from EA** / **⇐ Sync from FC** under each FC / GA donut on the
+overview copies the previous phase's statuses onto that phase in one commit, after a
+confirmation listing what will be set, overwritten or skipped (not-set and out-of-scope
+features are left as is).
+
 ## Export
 
 **⤓ Export HTML** downloads a single self-contained file of the viewed version that
