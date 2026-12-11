@@ -41,8 +41,8 @@ the target repo, `$B` the deploy branch, `$WORK` a scratch directory
      `git fetch`). It always prints `path` and `commit` (outside git: `path` and
      `sha256`), and only the keys that apply: `repo` when the clone has an origin,
      `dirty: true` when the file has uncommitted changes, `behind` when the branch
-     has an upstream (absent = no upstream, freshness unknown — say so). If `behind`
-     > 0, tell the user the clone is N commits behind and **ask before pulling — never
+     has a resolvable upstream (it is computed only with `--fetch`; absent after
+     `--fetch` = freshness unknown (no upstream) — say so). If `behind` > 0, tell the user the clone is N commits behind and **ask before pulling — never
      pull yourself**. If `dirty: true`, report that the file has uncommitted changes
      (they are imported as-is and recorded).
    - **Target repo** (`$REPO`), a local clone of a GitHub repo. If the user only has a
@@ -70,8 +70,9 @@ the target repo, `$B` the deploy branch, `$WORK` a scratch directory
    platform names give the same id, when the URL holds no key (then ask for it and
    pass `--jira-key`), or for `main`/`master`. Never hand-write `project.yaml`.
 3. **Confirm with the user** before importing — a short table: title, platforms
-   (name → id), Jira site and key(s), catalog source (the keys `catalog_source.py` printed) and the catalog counts. Skip only if the user said not to ask; then list
-   these as decisions in the report.
+   (name → id), Jira site and key(s), catalog source (the keys `catalog_source.py`
+   printed) and the catalog counts. Skip only if the user said not to ask; then
+   list these as decisions in the report.
 4. **Branch**: `$REPO` must be clean. Create `$B` from the up-to-date default branch
    (or check it out if it exists).
 5. **Install**: `python3 scripts/scaffold.py $REPO --deploy-branch $B --project $WORK/project.yaml`
@@ -101,17 +102,18 @@ the target repo, `$B` the deploy branch, `$WORK` a scratch directory
 8. **Commit and push** one commit to `$B` only (`git push -u origin $B`). Never
    force-push, and never push to `main`, `master` or the default branch. If the push
    is rejected for permissions, tell the user rather than retrying another way.
-9. **Check GitHub, read-only**:
+9. **Check GitHub, read-only.** If `origin` (parsed in step 1) is not on
+   github.com, skip this step entirely, say so in the report and list **all**
+   GitHub steps. Otherwise run:
    `python3 scripts/github_status.py <owner/name> $B --wait-for $(git -C $REPO rev-parse HEAD)`.
    It waits for the workflow run your push started, reports its result, then reads
    Pages / deploy rules / which branch the live site comes from and lists the manual
    steps still needed. A repo has **one** Pages site: if it warns that the live site
    comes from another branch (e.g. another table in the same repo), put that warning
    at the top of the report, because deploying `$B` replaces that site.
-   `--wait-for` waits up to `--timeout` seconds (default 600). If `origin` is not on
-   github.com or `gh` is missing / not authenticated, the check cannot see the run:
-   skip it (or pass a short `--timeout 60`); the script then says it cannot check.
-   Report that, and hand over **all** GitHub steps.
+   `--wait-for` waits up to `--timeout` seconds (default 600). If `gh` is missing or
+   not authenticated, the script says it cannot check: report that and hand over
+   **all** GitHub steps.
 10. **Report** using the template below, with only the still-needed steps from
     [references/github-setup.md](references/github-setup.md) filled in (all steps if
     the check could not run). **Do not change repository settings yourself** (no
@@ -140,8 +142,9 @@ Data layout and validation rules: [references/data-format.md](references/data-fo
 ```
 ## <PROJECT> Feature table pushed to <owner/repo>@<branch>
 - Commit <sha> pushed to origin/<branch> (main / default branch untouched)
-- Catalog: <path> @ <commit>[ (<repo>)][, uncommitted changes]; <up to date | N commits behind upstream | no upstream>
-  (omit parts whose key catalog_source.py did not print; outside git: <path> sha256:<hash>)
+- Catalog: <features.yaml path as given> @ <commit>[ (<repo>)][, uncommitted changes];
+  <up to date | N commits behind upstream | freshness unknown (no upstream)>
+  (omit parts whose key catalog_source.py did not print; outside git: sha256:<hash>)
 - <S> sections, <C> categories, <SC> sub-categories, <F> features (verified F/F);
   Checkbox: <n> with manifest id, <m> not supported; all In scope, no statuses yet
 - Platforms: <Board A (board-a)>, ... × EA / FC / GA
@@ -150,6 +153,7 @@ Data layout and validation rules: [references/data-format.md](references/data-fo
 
 ### Decisions to confirm
 - <values you picked: branch name, platform ids, Jira key, catalog not pulled ...>
+- <linter findings on bundled / generated files, if any (not hand-edited)>
 
 ### What you need to do on GitHub
 <warning from github_status.py, if any>
